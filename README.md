@@ -21,13 +21,15 @@ Needs Python 3.10+ on Linux, macOS or Windows.
 
 A wheel is a single `.whl` file containing the API, a compiled `lost` and everything it needs. Wheels
 are attached to each [release](https://github.com/kedar-chintalapati/python-wrapper-st/releases).
-The current one is [v0.3.1](https://github.com/kedar-chintalapati/python-wrapper-st/releases/tag/v0.3.1):
+The current one is [v0.4.0](https://github.com/kedar-chintalapati/python-wrapper-st/releases/tag/v0.4.0):
 
 | Your machine | Wheel |
 |---|---|
-| Linux or WSL, Intel/AMD (Ubuntu 20.04+, Debian 11+, RHEL 8+) | [`lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl) |
-| Windows, Intel/AMD | [`lost_python_api-0.3.1-py3-none-win_amd64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-win_amd64.whl) |
-| macOS, Linux on ARM | No wheel yet. Use Option 2. |
+| Linux or WSL, Intel/AMD (Ubuntu 20.04+, Debian 11+, RHEL 8+) | [`lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl) |
+| Linux on ARM (64-bit) | [`lost_python_api-0.4.0-py3-none-manylinux_2_28_aarch64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-manylinux_2_28_aarch64.whl) |
+| Windows, Intel/AMD | [`lost_python_api-0.4.0-py3-none-win_amd64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-win_amd64.whl) |
+| Apple Silicon Mac, macOS 15+ | No 0.4.0 wheel yet. Use the older [v0.3.1 wheel](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl) (same commands as Linux) or Option 2. |
+| Intel Mac | No wheel yet. Use Option 2. |
 
 pip can download and install the wheel in one step. Run these in a terminal.
 
@@ -36,7 +38,7 @@ Linux or WSL:
 ```bash
 python3 -m venv ~/lost-env
 source ~/lost-env/bin/activate
-python -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl"
+python -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl"
 python -m lost_api
 ```
 
@@ -44,7 +46,7 @@ Windows (PowerShell):
 
 ```powershell
 py -m venv $HOME\lost-env
-& $HOME\lost-env\Scripts\python.exe -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-win_amd64.whl"
+& $HOME\lost-env\Scripts\python.exe -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-win_amd64.whl"
 & $HOME\lost-env\Scripts\python.exe -m lost_api
 ```
 
@@ -55,7 +57,7 @@ If you already downloaded the `.whl` file (from the table, or one someone sent y
 wherever you saved it instead. Keep its name unchanged:
 
 ```bash
-python -m pip install "$HOME/Downloads/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl[images]"
+python -m pip install "$HOME/Downloads/lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl[images]"
 ```
 
 On Windows, run scripts with `& $HOME\lost-env\Scripts\python.exe run.py` (or activate the environment
@@ -296,28 +298,49 @@ At the default brightness only the brightest few stars are detectable in most ra
 | | `magnitude_filter` | None | Drop centroids whose LOST brightness value (higher is brighter) is below this. |
 | | `brightest_only` | None | Keep only this many of the brightest centroids. |
 | | `dummy_stars` | None (5) | Number of centroids the `dummy` algorithm makes. |
-| `StarIdConfig` | `algorithm` | `"py"` | `"py"` (pyramid), `"gv"` (geometric voting), `"dummy"`. |
+| `StarIdConfig` | `algorithm` | `"py"` | `"py"` (pyramid), `"tetra"` (Tetra), `"gv"` (geometric voting), `"dummy"`. |
 | | `database` | None | A `.dat` path, a `DatabaseConfig`, or `None` for the runner's default. Configs are built once and cached. |
 | | `angular_tolerance_deg` | 0.04 | Expected centroid error, in degrees. |
 | | `false_stars_estimate` | 500 | Expected number of false stars. |
 | | `max_mismatch_probability` | 0.001 | Highest allowed chance of a wrong identification. |
+| | `tetra_pairing` | None (`"triad"`) | Tetra only: `"triad"` or `"centroid-radius"`. |
+| | `tetra_pattern_search_range` | None (0.001) | Tetra only: how far around a pattern's key to search. |
+| | `tetra_pattern_match_tolerance` | None (0.001) | Tetra only: how closely a pattern must match. |
 | `AttitudeConfig` | `algorithm` | `"dqm"` | `"dqm"` (Davenport Q), `"triad"`, `"quest"`. |
 | `ComparisonConfig` | `centroid_threshold_px` | 2.0 | A found centroid this close to a true one counts as correct. |
 | | `attitude_threshold_deg` | 1.0 | An attitude this close to the truth counts as correct. |
 
 ### DatabaseConfig
 
-The star identification database. Defaults follow LOST's README.
+The star identification database. It has a kvector section (used by `"py"` and `"gv"`), a Tetra
+section (used by `"tetra"`), or both. Defaults follow LOST's README: kvector only.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `max_stars` | 5000 | Keep this many of the brightest catalog stars. |
 | `min_mag` | None | Drop stars dimmer than this magnitude. None keeps all. |
 | `min_separation_deg` | 0.08 | Drop stars closer than this to another star. |
+| `kvector` | True | Include the kvector section. |
 | `kvector_min_distance_deg` | 0.2 | Smallest star pair distance stored. |
 | `kvector_max_distance_deg` | 15.0 | Largest star pair distance stored. Keep it near your field of view. |
 | `kvector_distance_bins` | 10000 | Number of distance bins. |
+| `tetra` | False | Include the Tetra section (adds about 30 MB and a few seconds to build). |
+| `tetra_max_fov_deg` | 12.0 | Widest field of view Tetra patterns cover. Must be at least your camera's. |
+| `tetra_edge_ratio_bins` | 50 | Number of bins for pattern edge ratios. |
+| `tetra_pattern_stars_per_fov` | 10 | Stars per field of view used to build patterns. |
 | `swap_integer_endianness`, `swap_decimal_endianness` | False | Write the database for a machine with the other byte order. |
+
+Tetra works best with the full catalog and bright images. LOST's own test uses
+`DatabaseConfig(max_stars=10000, kvector=False, tetra=True, tetra_max_fov_deg=25)`,
+`GenerationConfig(exposure=1.0)` and `CentroidConfig(magnitude_filter=3)`.
+
+### Known issue: confident wrong answers
+
+On noisy images, pyramid star identification (`"py"`) sometimes reports stars as identified when
+every match is wrong, giving an attitude tens of degrees off. In our tests this happened for roughly
+5 to 15% of images at read noise 0.1 and about a third at 0.15. Upstream LOST behaves the same way,
+so the cause is in LOST, not this package. On generated images, `star_id_comparison.num_incorrect`
+and `Centroid.correctly_identified` show when it happens.
 
 ### Results
 
@@ -381,15 +404,20 @@ All errors are subclasses of `LostError`.
 
 ## Changes to LOST
 
-This repo is LOST plus the `python/` folder and a few small C++ changes the API relies on. Use the
-`lost` built here, not a stock LOST build.
+This repo is [LOST](https://github.com/UWCubeSat/lost) (the `upstream` remote, merged up to its
+November 19, 2026 master) plus the `python/` folder and a few small C++ changes the API relies on.
+Use the `lost` built here, not a stock LOST build.
 
 - Text outputs print full precision instead of 6 digits.
 - `--print-actual-centroids` writes each centroid's expected ID to its file instead of the terminal.
 - `--print-actual-centroids` also works when star ID runs on generated centroids.
-- New option `--generate-interesting-threshold`.
+- New option `--generate-interesting-threshold` (in `src/main.cpp`).
 - Builds on Windows with MinGW: binary outputs are written in binary mode, and
   `src/portability.hpp` supplies `rand_r`.
+
+To pull in newer upstream changes: `git fetch upstream`, `git merge upstream/master`, rebuild, and run
+the tests. The option drift test fails if upstream adds, renames or re-defaults an option the API
+does not map yet.
 
 ## Tests
 

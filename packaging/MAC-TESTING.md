@@ -22,8 +22,8 @@ If your file has a different version number, use it in both names.
 
 ```bash
 cd ~/Downloads
-tar xzf lost_python_api-0.3.1.tar.gz
-cd lost_python_api-0.3.1
+tar xzf lost_python_api-0.4.0.tar.gz
+cd lost_python_api-0.4.0
 bash packaging/macos-build-and-test.sh
 ```
 

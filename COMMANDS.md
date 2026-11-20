@@ -8,7 +8,7 @@ result's `command_line` shows the exact command. `DIR` below is the run's output
 ### `database(config)` / `build_database(config, path)`
 
 ```
-lost database --kvector [DatabaseConfig flags] --output PATH
+lost database [DatabaseConfig flags] --output PATH
 ```
 
 `database()` writes to `~/.cache/lost_api/databases/` and reuses the file next time.
@@ -75,7 +75,10 @@ With more than one image, LOST prints only averages and totals, so no per-image 
 ## Config fields and their flags
 
 Every flag is always passed with its value, except fields set to `None`, which are left out so
-LOST uses its own default.
+LOST uses its own default. True/false values are passed as one argument, `--flag=true` or
+`--flag=false`. `--kvector` and `--tetra` are the exception: LOST accepts them only bare, so they
+are passed as `--kvector` when true and left out when false. Options of a database section are
+only passed when that section is on.
 
 ### Camera
 
@@ -116,7 +119,7 @@ LOST uses its own default.
 | `seed` | `--generate-seed` |
 | `time_based_seed` | `--generate-time-based-seed` |
 | `interesting_threshold` | `--generate-interesting-threshold` |
-| `extra_options` | each key becomes `--key value` |
+| `extra_options` | each key becomes `--key value` (`--key=value` for true/false) |
 
 ### Stages and comparison
 
@@ -131,6 +134,9 @@ LOST uses its own default.
 | `StarIdConfig.angular_tolerance_deg` | `--angular-tolerance` |
 | `StarIdConfig.false_stars_estimate` | `--false-stars-estimate` |
 | `StarIdConfig.max_mismatch_probability` | `--max-mismatch-probability` |
+| `StarIdConfig.tetra_pairing` | `--tetra-pairing` |
+| `StarIdConfig.tetra_pattern_search_range` | `--tetra-pattern-search-range` |
+| `StarIdConfig.tetra_pattern_match_tolerance` | `--tetra-pattern-match-tolerance` |
 | `AttitudeConfig.algorithm` | `--attitude-algo` |
 | `ComparisonConfig.centroid_threshold_px` | `--centroid-compare-threshold` |
 | `ComparisonConfig.attitude_threshold_deg` | `--attitude-compare-threshold` |
@@ -142,9 +148,14 @@ LOST uses its own default.
 | `max_stars` | `--max-stars` |
 | `min_mag` | `--min-mag` |
 | `min_separation_deg` | `--min-separation` |
+| `kvector` | `--kvector` |
 | `kvector_min_distance_deg` | `--kvector-min-distance` |
 | `kvector_max_distance_deg` | `--kvector-max-distance` |
 | `kvector_distance_bins` | `--kvector-distance-bins` |
+| `tetra` | `--tetra` |
+| `tetra_max_fov_deg` | `--tetra-max-fov` |
+| `tetra_edge_ratio_bins` | `--tetra-edge-ratio-bins` |
+| `tetra_pattern_stars_per_fov` | `--tetra-pattern-stars-per-fov` |
 | `swap_integer_endianness` | `--swap-integer-endianness` |
 | `swap_decimal_endianness` | `--swap-decimal-endianness` |
 
