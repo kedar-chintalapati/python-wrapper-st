@@ -24,6 +24,7 @@ from .config import (
     ATTITUDE_ALGORITHMS,
     CENTROID_ALGORITHMS,
     STAR_ID_ALGORITHMS,
+    TETRA_PAIRINGS,
     AttitudeConfig,
     Camera,
     CentroidConfig,
@@ -55,12 +56,13 @@ from .results import (
 )
 from .runner import LostRunner, LostWarning
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 __all__ = [
     "ATTITUDE_ALGORITHMS",
     "CENTROID_ALGORITHMS",
     "STAR_ID_ALGORITHMS",
+    "TETRA_PAIRINGS",
     "Attitude",
     "AttitudeComparison",
     "AttitudeConfig",

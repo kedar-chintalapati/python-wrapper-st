@@ -30,8 +30,13 @@ CENTROID_ALGORITHMS = {
 }
 STAR_ID_ALGORITHMS = {
     "py": "pyramid",
+    "tetra": "Tetra (needs a database built with DatabaseConfig(tetra=True))",
     "gv": "geometric voting",
     "dummy": "random identifications (for testing)",
+}
+TETRA_PAIRINGS = {
+    "triad": "pair stars by triad",
+    "centroid-radius": "pair stars by distance from the pattern centroid",
 }
 ATTITUDE_ALGORITHMS = {
     "dqm": "Davenport Q method",
@@ -47,7 +52,10 @@ def _flag(name: str, default: Any, **extra: Any) -> Any:
 
     ``lost_default`` records LOST's own default when the Python default deliberately differs
     (``None`` there means the two are not comparable, e.g. an algorithm name that LOST leaves
-    unset).
+    unset). ``needs`` names a boolean field that must be true for the option to be sent, for
+    options LOST only accepts together with another one (e.g. ``--kvector-*`` needs ``--kvector``).
+    ``bare=True`` marks on/off flags LOST rejects with a value (``--tetra=false``): they are sent
+    as ``--flag`` when true and left out when false.
     """
     return field(default=default, metadata={"flag": name, **extra})
 
@@ -63,15 +71,29 @@ def format_value(value: Any) -> str:
     return str(value)
 
 
+def _option(flag: str, value: Any) -> list[str]:
+    # Booleans are written as one token, `--flag=true`, the only form LOST's parser accepts for
+    # both its on/off flags and its boolean options.
+    if isinstance(value, bool):
+        return [f"{flag}={format_value(value)}"]
+    return [flag, format_value(value)]
+
+
 def _flag_args(config: Any) -> list[str]:
-    """``--flag value`` pairs for every flag-mapped field that is not ``None``."""
+    """Arguments for every flag-mapped field that is set (and whose ``needs`` field is true)."""
     args: list[str] = []
     for f in fields(config):
         flag = f.metadata.get("flag")
         value = getattr(config, f.name)
-        if flag is None or value is None:
+        needs = f.metadata.get("needs")
+        if flag is None or value is None or (needs and not getattr(config, needs)):
             continue
-        args.extend([f"--{flag}", format_value(value)])
+        if f.metadata.get("bare"):
+            # flags LOST only accepts without a value: present means on, absent means off
+            if value:
+                args.append(f"--{flag}")
+            continue
+        args.extend(_option(f"--{flag}", value))
     return args
 
 
@@ -79,9 +101,7 @@ def _extra_args(options: Mapping[str, Any]) -> list[str]:
     args: list[str] = []
     for name, value in options.items():
         flag = name if name.startswith("--") else f"--{name}"
-        args.append(flag)
-        if value is not None:
-            args.append(format_value(value))
+        args.extend([flag] if value is None else _option(flag, value))
     return args
 
 
@@ -333,7 +353,9 @@ class StarIdConfig:
     """Star identification: match centroids to catalog stars.
 
     ``database`` is a path to an existing database file, a :class:`DatabaseConfig` (built and
-    cached on first use), or ``None`` for the runner's default database.
+    cached on first use), or ``None`` for the runner's default database. ``algorithm="tetra"``
+    needs a database built with ``DatabaseConfig(tetra=True)`` whose ``tetra_max_fov_deg`` is at
+    least the camera's field of view. The ``tetra_*`` fields only affect Tetra.
     """
 
     algorithm: str = _flag("star-id-algo", "py", lost_default=None)
@@ -341,6 +363,11 @@ class StarIdConfig:
     angular_tolerance_deg: float = _flag("angular-tolerance", 0.04)
     false_stars_estimate: int = _flag("false-stars-estimate", 500)
     max_mismatch_probability: float = _flag("max-mismatch-probability", 0.001)
+    tetra_pairing: str | None = _flag("tetra-pairing", None, lost_default=None)
+    tetra_pattern_search_range: float | None = _flag("tetra-pattern-search-range", None,
+                                                     lost_default=0.001)
+    tetra_pattern_match_tolerance: float | None = _flag("tetra-pattern-match-tolerance", None,
+                                                        lost_default=0.001)
 
     def __post_init__(self) -> None:
         v = _Validator("StarIdConfig")
@@ -352,6 +379,12 @@ class StarIdConfig:
         v.number("false_stars_estimate", self.false_stars_estimate, minimum=0, integer=True)
         v.number("max_mismatch_probability", self.max_mismatch_probability, minimum=0,
                  maximum=1, exclusive_minimum=True)
+        if self.tetra_pairing is not None:
+            v.choice("tetra_pairing", self.tetra_pairing, TETRA_PAIRINGS)
+        v.number("tetra_pattern_search_range", self.tetra_pattern_search_range, minimum=0,
+                 optional=True)
+        v.number("tetra_pattern_match_tolerance", self.tetra_pattern_match_tolerance, minimum=0,
+                 optional=True)
         v.done()
 
     def to_args(self, database_path: Path) -> list[str]:
@@ -403,18 +436,25 @@ class ComparisonConfig:
 class DatabaseConfig:
     """Star-identification database (``lost database``).
 
-    Defaults follow the recipe in LOST's README rather than the bare CLI defaults, because the CLI
-    defaults do not produce a usable database. ``kvector_max_distance_deg`` should be at least the
-    widest star-pair separation the camera can see (roughly its diagonal field of view).
+    A database holds one or both sections: ``kvector`` (used by pyramid, ``py``) and ``tetra``
+    (used by Tetra). Defaults follow the recipe in LOST's README: a kvector section only.
+    ``kvector_max_distance_deg`` should be at least the widest star-pair separation the camera can
+    see (roughly its diagonal field of view), and ``tetra_max_fov_deg`` at least its field of view.
     """
 
     max_stars: int = _flag("max-stars", 5000, lost_default=10000)
     #: Exclude stars dimmer than this magnitude. ``None`` keeps every catalog star.
     min_mag: float | None = _flag("min-mag", None, lost_default=100)
     min_separation_deg: float = _flag("min-separation", 0.08)
-    kvector_min_distance_deg: float = _flag("kvector-min-distance", 0.2, lost_default=0.5)
-    kvector_max_distance_deg: float = _flag("kvector-max-distance", 15.0)
-    kvector_distance_bins: int = _flag("kvector-distance-bins", 10000)
+    kvector: bool = _flag("kvector", True, lost_default=False, bare=True)
+    kvector_min_distance_deg: float = _flag("kvector-min-distance", 0.2, lost_default=0.5,
+                                            needs="kvector")
+    kvector_max_distance_deg: float = _flag("kvector-max-distance", 15.0, needs="kvector")
+    kvector_distance_bins: int = _flag("kvector-distance-bins", 10000, needs="kvector")
+    tetra: bool = _flag("tetra", False, bare=True)
+    tetra_max_fov_deg: float = _flag("tetra-max-fov", 12.0, needs="tetra")
+    tetra_edge_ratio_bins: int = _flag("tetra-edge-ratio-bins", 50, needs="tetra")
+    tetra_pattern_stars_per_fov: int = _flag("tetra-pattern-stars-per-fov", 10, needs="tetra")
     swap_integer_endianness: bool = _flag("swap-integer-endianness", False)
     swap_decimal_endianness: bool = _flag("swap-decimal-endianness", False)
 
@@ -423,6 +463,10 @@ class DatabaseConfig:
         v.number("max_stars", self.max_stars, minimum=1, integer=True)
         v.number("min_mag", self.min_mag, optional=True)
         v.number("min_separation_deg", self.min_separation_deg, minimum=0)
+        for name in ("kvector", "tetra", "swap_integer_endianness", "swap_decimal_endianness"):
+            v.boolean(name, getattr(self, name))
+        v.check(self.kvector is True or self.tetra is True,
+                "at least one of kvector and tetra must be True")
         v.number("kvector_min_distance_deg", self.kvector_min_distance_deg, minimum=0)
         v.number("kvector_max_distance_deg", self.kvector_max_distance_deg, minimum=0,
                  maximum=180, exclusive_minimum=True)
@@ -430,12 +474,15 @@ class DatabaseConfig:
             v.check(self.kvector_min_distance_deg < self.kvector_max_distance_deg,
                     "kvector_min_distance_deg must be < kvector_max_distance_deg")
         v.number("kvector_distance_bins", self.kvector_distance_bins, minimum=1, integer=True)
-        v.boolean("swap_integer_endianness", self.swap_integer_endianness)
-        v.boolean("swap_decimal_endianness", self.swap_decimal_endianness)
+        v.number("tetra_max_fov_deg", self.tetra_max_fov_deg, minimum=0, maximum=180,
+                 exclusive_minimum=True)
+        v.number("tetra_edge_ratio_bins", self.tetra_edge_ratio_bins, minimum=1, integer=True)
+        v.number("tetra_pattern_stars_per_fov", self.tetra_pattern_stars_per_fov, minimum=1,
+                 integer=True)
         v.done()
 
     def to_args(self, output_path: str | os.PathLike) -> list[str]:
-        return ["database", "--kvector", *_flag_args(self), "--output", os.fspath(output_path)]
+        return ["database", *_flag_args(self), "--output", os.fspath(output_path)]
 
     def cache_key(self, *salts: str) -> str:
         """Stable identifier for a database built from this config (plus binary/catalog salts)."""

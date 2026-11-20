@@ -176,7 +176,9 @@ class UnsupportedOptionMessageTests(unittest.TestCase):
     def test_every_platforms_wording(self) -> None:
         from lost_api.errors import execution_error
 
-        for stderr in ("./lost: unrecognized option '--generate-foo'",          # glibc
+        for stderr in ("pipeline: The following argument was not expected: --generate-foo=1",
+                       "pipeline: The following arguments were not expected: --generate-foo 1",
+                       "./lost: unrecognized option '--generate-foo'",          # glibc
                        "lost: unrecognized option `--generate-foo'",            # BSD / macOS
                        "C:\\x\\lost.exe: unknown option -- generate-foo"):      # MinGW
             with self.subTest(stderr):

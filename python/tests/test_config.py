@@ -1,4 +1,4 @@
-"""Config validation, argument building, and drift checks against LOST's C++ option headers."""
+"""Config validation, argument building, and drift checks against the LOST executable's options."""
 
 from __future__ import annotations
 
@@ -15,69 +15,82 @@ from lost_api import (
     ComparisonConfig,
     DatabaseConfig,
     GenerationConfig,
+    LostBinary,
     LostConfigError,
+    LostError,
     StarIdConfig,
 )
 from lost_api.config import flag_fields, format_value
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-HEADERS = [REPO_ROOT / "src" / "pipeline-options.hpp", REPO_ROOT / "src" / "database-options.hpp"]
-
 # Options the runner sets itself instead of exposing as config fields.
-RUNNER_FLAGS = {"png", "generate", "database", "output", "kvector"}
+RUNNER_FLAGS = {"help", "png", "image-dir", "generate", "database", "output"}
 RUNNER_FLAG_PREFIXES = ("plot-", "print-", "compare-")
 
-_OPTION = re.compile(r'LOST_CLI_OPTION\(\s*"([^"]+)"\s*,\s*[^,]+,\s*\w+\s*,\s*([^,]+?)\s*,')
 
+def lost_options() -> dict[str, str | None] | None:
+    """``{option: default}`` from ``lost database --help`` and ``lost pipeline --help``.
 
-def header_options() -> dict[str, str]:
-    options: dict[str, str] = {}
-    for header in HEADERS:
-        text = header.read_text(encoding="utf-8")
-        for match in _OPTION.finditer(re.sub(r"\s*\n\s*", " ", text)):
-            options[match.group(1)] = match.group(2)
+    The default is the text LOST prints in brackets, ``"false"`` for on/off flags, or ``None``
+    when it prints none. Returns ``None`` when no LOST executable is available.
+    """
+    try:
+        binary = LostBinary(auto_build=False)
+        texts = [binary.help_text("database"), binary.help_text("pipeline")]
+    except LostError:
+        return None
+    options: dict[str, str | None] = {}
+    for text in texts:
+        for line in text.splitlines():
+            # option lines are indented a little; wrapped description lines a lot
+            if not re.match(r"^ {1,20}(?:-\w, +)?--[a-z]", line):
+                continue
+            head = re.split(r" {2,}", re.sub(r"^-\w, +", "", line.strip()))[0]
+            tokens = head.split()
+            names = [t.rstrip(",") for t in tokens if t.startswith("--")]
+            rest = " ".join(t for t in tokens if not t.startswith("--"))
+            defaults = re.findall(r"\[([^\]]*)\]", rest)
+            if not rest:
+                default = "false"      # a bare on/off flag
+            else:
+                default = defaults[-1] if defaults else None
+            options[names[0][2:]] = default
     return options
 
 
-def parse_cpp_default(text: str):
-    text = text.strip()
-    inner = re.fullmatch(r"DECIMAL\((.*)\)", text)
-    if inner:
-        text = inner.group(1)
+OPTIONS = lost_options()
+
+
+def parse_lost_default(text: str):
     if text in ("true", "false"):
         return text == "true"
-    if text.startswith('"'):
-        return text.strip('"')
     return float(text)
 
 
-@unittest.skipUnless(all(h.is_file() for h in HEADERS), "LOST C++ sources not available")
-class HeaderDriftTests(unittest.TestCase):
+@unittest.skipIf(OPTIONS is None, "no LOST executable found; run `make release`")
+class CliDriftTests(unittest.TestCase):
     def test_every_lost_option_is_handled(self) -> None:
         mapped = {flag for _, _, flag, _ in flag_fields()}
         unhandled = [
-            name for name in header_options()
+            name for name in OPTIONS
             if name not in mapped and name not in RUNNER_FLAGS
             and not name.startswith(RUNNER_FLAG_PREFIXES)
         ]
         self.assertEqual(unhandled, [], "New LOST options need a config field (or a runner rule)")
 
     def test_every_python_flag_exists_in_lost(self) -> None:
-        options = header_options()
-        unknown = [flag for _, _, flag, _ in flag_fields() if flag not in options]
+        unknown = [flag for _, _, flag, _ in flag_fields() if flag not in OPTIONS]
         self.assertEqual(unknown, [])
 
     def test_python_defaults_match_lost_defaults(self) -> None:
-        options = header_options()
         for cls, name, flag, default in flag_fields():
             metadata = next(f.metadata for f in fields(cls) if f.name == name)
             expected = metadata.get("lost_default", default)
-            if expected is None:
+            if expected is None or OPTIONS.get(flag) is None:
                 continue
             with self.subTest(f"{cls.__name__}.{name} (--{flag})"):
-                actual = parse_cpp_default(options[flag])
+                actual = parse_lost_default(OPTIONS[flag])
                 if isinstance(expected, bool):
-                    self.assertEqual(actual, expected)
+                    self.assertEqual(bool(actual), expected)
                 else:
                     self.assertTrue(math.isclose(float(actual), float(expected)),
                                     f"LOST default {actual!r} != Python {expected!r}")
@@ -115,7 +128,9 @@ class GenerationConfigTests(unittest.TestCase):
         self.assertEqual(args[:2], ["--generate", "3"])
         self.assertIn("--generate-seed", args)
         self.assertEqual(args[args.index("--generate-seed") + 1], "5")
-        self.assertEqual(args[args.index("--generate-shot-noise") + 1], "true")
+        # booleans are one token: LOST's parser rejects `--flag false`
+        self.assertIn("--generate-shot-noise=true", args)
+        self.assertIn("--generate-centroids-only=false", args)
 
     def test_interesting_threshold_only_when_set(self) -> None:
         self.assertNotIn("--generate-interesting-threshold", GenerationConfig().to_args())
@@ -126,8 +141,8 @@ class GenerationConfigTests(unittest.TestCase):
         args = GenerationConfig(extra_options={
             "generate-obstruct": 2, "--generate-obstructInFrame": True, "generate-flag": None,
         }).to_args()
-        self.assertEqual(args[-5:], ["--generate-obstruct", "2", "--generate-obstructInFrame",
-                                     "true", "--generate-flag"])
+        self.assertEqual(args[-4:], ["--generate-obstruct", "2", "--generate-obstructInFrame=true",
+                                     "--generate-flag"])
 
     def test_validation_reports_every_problem(self) -> None:
         with self.assertRaises(LostConfigError) as caught:
@@ -171,6 +186,15 @@ class StageConfigTests(unittest.TestCase):
         with self.assertRaises(LostConfigError):
             StarIdConfig(max_mismatch_probability=0)
 
+    def test_tetra_options_only_when_set(self) -> None:
+        self.assertFalse(any("tetra" in a for a in StarIdConfig().to_args(Path("db"))))
+        args = StarIdConfig(algorithm="tetra", tetra_pairing="centroid-radius",
+                            tetra_pattern_match_tolerance=0.002).to_args(Path("db"))
+        self.assertIn("--tetra-pairing", args)
+        self.assertEqual(args[args.index("--tetra-pattern-match-tolerance") + 1], "0.002")
+        with self.assertRaises(LostConfigError):
+            StarIdConfig(tetra_pairing="nope")
+
     def test_comparison_args(self) -> None:
         self.assertEqual(ComparisonConfig().to_args(),
                          ["--centroid-compare-threshold", "2.0",
@@ -180,10 +204,24 @@ class StageConfigTests(unittest.TestCase):
 class DatabaseConfigTests(unittest.TestCase):
     def test_args(self) -> None:
         args = DatabaseConfig().to_args("/tmp/out.dat")
-        self.assertEqual(args[:2], ["database", "--kvector"])
+        self.assertEqual(args[0], "database")
         self.assertEqual(args[-2:], ["--output", "/tmp/out.dat"])
+        # --kvector and --tetra are bare flags: LOST rejects --tetra=false
+        self.assertIn("--kvector", args)
+        self.assertFalse(any(a.startswith("--tetra") for a in args))
         self.assertNotIn("--min-mag", args)
         self.assertIn("--min-mag", DatabaseConfig(min_mag=6).to_args("x"))
+
+    def test_section_options_only_with_their_section(self) -> None:
+        # LOST rejects --kvector-* without --kvector, and --tetra-* without --tetra
+        kvector_only = DatabaseConfig().to_args("x")
+        self.assertIn("--kvector-max-distance", kvector_only)
+        self.assertNotIn("--tetra-max-fov", kvector_only)
+        tetra_only = DatabaseConfig(kvector=False, tetra=True, tetra_max_fov_deg=25).to_args("x")
+        self.assertNotIn("--kvector-max-distance", tetra_only)
+        self.assertEqual(tetra_only[tetra_only.index("--tetra-max-fov") + 1], "25")
+        with self.assertRaises(LostConfigError):
+            DatabaseConfig(kvector=False)
 
     def test_cache_key(self) -> None:
         base = DatabaseConfig()

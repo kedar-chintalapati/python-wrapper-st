@@ -21,11 +21,19 @@ _DIAGNOSTIC_PATTERNS = (
     re.compile(r"^.*AddressSanitizer.*", re.MULTILINE),
     re.compile(r"^Can't convert .*", re.MULTILINE),
     re.compile(r"^PNG Read status: (?!success).*", re.MULTILINE | re.IGNORECASE),
+    # LOST's CLI11 parser
+    re.compile(r"^.*arguments? (?:was|were) not expected.*", re.MULTILINE),
+    re.compile(r"^--[\w-]+: .*", re.MULTILINE),
+    re.compile(r"^--[\w-]+ (?:requires|excludes) .*", re.MULTILINE),
+    re.compile(r"^Could not convert.*", re.MULTILINE),
+    re.compile(r"^.*disallowed flag override.*", re.MULTILINE),
 )
-# getopt's wording differs: glibc "unrecognized option '--x'", BSD/macOS "unrecognized option
-# `--x'", MinGW on Windows "unknown option -- x".
+# Unknown-option wording: LOST's CLI11 parser "The following argument was not expected: --x",
+# and older getopt-based builds: glibc "unrecognized option '--x'", BSD/macOS
+# "unrecognized option `--x'", MinGW on Windows "unknown option -- x".
 _UNRECOGNIZED_OPTION = re.compile(
-    r"unrecognized option [`']--([^'=]+)'|unknown option -- ([^\s=]+)"
+    r"arguments? (?:was|were) not expected: --([A-Za-z0-9][\w-]*)"
+    r"|unrecognized option [`']--([^'=]+)'|unknown option -- ([^\s=]+)"
 )
 
 
@@ -133,6 +141,6 @@ def execution_error(
     """Build the most specific :class:`LostExecutionError` for a failed run."""
     match = _UNRECOGNIZED_OPTION.search(stderr or "")
     if match:
-        option = match.group(1) or match.group(2)
+        option = next(group for group in match.groups() if group)
         return LostUnsupportedOptionError(option, command, returncode, stdout, stderr)
     return LostExecutionError(command, returncode, stdout, stderr)

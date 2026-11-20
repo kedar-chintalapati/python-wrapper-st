@@ -192,12 +192,19 @@ class LostRunner:
             self._catalog_sha256 = hashlib.sha256(self.binary.catalog_path.read_bytes()).hexdigest()
         return self._catalog_sha256
 
-    def _resolve_database(self, spec: DatabaseSpec, camera: Camera,
+    def _resolve_database(self, star_id: StarIdConfig, camera: Camera,
                           resolution: tuple[int, int] | None) -> Path:
+        spec = star_id.database
         if spec is None or isinstance(spec, DatabaseConfig):
             config = spec or self.default_database
+            section = _DATABASE_SECTION.get(star_id.algorithm)
+            if section and not getattr(config, section):
+                raise LostConfigError(
+                    f"star_id algorithm {star_id.algorithm!r} needs a database with a {section} "
+                    f"section: pass StarIdConfig(database=DatabaseConfig({section}=True, ...))."
+                )
             if resolution is not None:
-                _warn_on_database_mismatch(config, camera, resolution)
+                _warn_on_database_mismatch(config, star_id.algorithm, camera, resolution)
             return self.database(config).path
         path = Path(spec).expanduser().resolve()
         if not path.is_file():
@@ -471,7 +478,7 @@ class LostRunner:
         if stages.centroid:
             args += stages.centroid.to_args()
         if stages.star_id:
-            database = self._resolve_database(stages.star_id.database, camera, resolution)
+            database = self._resolve_database(stages.star_id, camera, resolution)
             args += stages.star_id.to_args(database)
         if stages.attitude:
             args += stages.attitude.to_args()
@@ -543,12 +550,25 @@ def _check_stages(stages: _Stages, *, has_image: bool, has_input_centroids: bool
         )
 
 
-def _warn_on_database_mismatch(config: DatabaseConfig, camera: Camera,
+# The database section each star-identification algorithm reads.
+_DATABASE_SECTION = {"py": "kvector", "gv": "kvector", "tetra": "tetra"}
+
+
+def _warn_on_database_mismatch(config: DatabaseConfig, algorithm: str, camera: Camera,
                                resolution: tuple[int, int]) -> None:
-    """Warn when the database's star-pair distance range cannot cover what the camera sees."""
+    """Warn when the database section the algorithm uses cannot cover what the camera sees."""
     diagonal = camera.fov_diagonal_deg(*resolution)
-    half_width = camera.fov_x_deg(resolution[0]) / 2
-    if config.kvector_min_distance_deg >= diagonal:
+    width = camera.fov_x_deg(resolution[0])
+    half_width = width / 2
+    section = _DATABASE_SECTION.get(algorithm)
+    if section == "tetra":
+        if config.tetra_max_fov_deg >= width:
+            return
+        problem = (f"tetra_max_fov_deg ({config.tetra_max_fov_deg}) is smaller than the camera's "
+                   f"field of view ({width:.1f} deg), so Tetra may find no matching patterns")
+    elif section != "kvector":
+        return
+    elif config.kvector_min_distance_deg >= diagonal:
         problem = (f"kvector_min_distance_deg ({config.kvector_min_distance_deg}) is not smaller "
                    f"than the camera's diagonal field of view ({diagonal:.2f} deg), so no star pair "
                    f"in an image can be matched")

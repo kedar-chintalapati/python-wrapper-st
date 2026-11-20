@@ -156,6 +156,24 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaises(LostConfigError):
             self.runner.run_generated(ORION, star_id=StarIdConfig(database=self.tmp / "none.dat"))
 
+    def test_tetra(self) -> None:
+        # LOST's own Tetra test recipe: a full-catalog Tetra database wider than the camera's
+        # field of view, and bright images.
+        database = DatabaseConfig(max_stars=10000, kvector=False, tetra=True, tetra_max_fov_deg=25)
+        batch = self.runner.run_generated_batch(
+            6, GenerationConfig(random_attitudes=True, seed=42, exposure=1.0),
+            centroid=CentroidConfig(magnitude_filter=3),
+            star_id=StarIdConfig(algorithm="tetra", database=database),
+            attitude=AttitudeConfig(),
+        )
+        self.assertGreater(batch.star_id_comparison.num_images_correct, 0)
+        self.assertEqual(batch.star_id_comparison.num_images_incorrect, 0)
+
+    def test_tetra_needs_a_tetra_database(self) -> None:
+        with self.assertRaises(LostConfigError):
+            self.runner.run_generated(ORION, centroid=CentroidConfig(),
+                                      star_id=StarIdConfig(algorithm="tetra"))
+
     @unittest.skipUnless(os.environ.get("LOST_TEST_IMAGE"), "set LOST_TEST_IMAGE to img_7660.png")
     def test_readme_real_image(self) -> None:
         result = self.runner.identify(
