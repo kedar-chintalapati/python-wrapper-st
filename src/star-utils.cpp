@@ -1,26 +1,33 @@
 #include "star-utils.hpp"
 
-#include <math.h>
 #include <assert.h>
+#include <math.h>
+
+#include <cstdint>
 #include <algorithm>
 #include <set>
+#include <vector>
 
 #include "serialize-helpers.hpp"
 
 namespace lost {
+
 
 // brightest star first
 bool CatalogStarMagnitudeCompare(const CatalogStar &a, const CatalogStar &b) {
     return a.magnitude < b.magnitude;
 }
 
-Catalog NarrowCatalog(const Catalog &catalog, int maxMagnitude, int maxStars, decimal minSeparation) {
+Catalog NarrowCatalog(const Catalog &catalog, decimal maxMagnitude, int maxStars, decimal minSeparation) {
     Catalog result;
     for (int i = 0; i < (int)catalog.size(); i++) {
+        // Higher magnitude implies the star is dimmer
         if (catalog[i].magnitude <= maxMagnitude) {
             result.push_back(catalog[i]);
         }
     }
+
+    std::sort(result.begin(), result.end(), CatalogStarMagnitudeCompare);
 
     // remove stars that are too close to each other
     std::set<int> tooCloseIndices;
@@ -43,11 +50,25 @@ Catalog NarrowCatalog(const Catalog &catalog, int maxMagnitude, int maxStars, de
 
     // and finally limit to n brightest stars
     if (maxStars < (int)result.size()) {
-        std::sort(result.begin(), result.end(), CatalogStarMagnitudeCompare);
         result.resize(maxStars);
     }
 
     return result;
+}
+
+size_t TetraFindPatternIndex(const int* patternEdgeRatios,
+                             size_t numRatios,
+                             int numEdgeRatioBins,
+                             size_t tableSize) {
+    const size_t kGoldenRatioHash = 2654435761;
+    size_t index = 0;
+    size_t factor = 1;
+    for (size_t i = 0; i < numRatios; i++) {
+        index += patternEdgeRatios[i] * factor;
+        factor *= numEdgeRatioBins;
+    }
+
+    return ((index % tableSize) * (kGoldenRatioHash % tableSize)) % tableSize;
 }
 
 /// Return a pointer to the star with the given name, or NULL if not found.
@@ -89,7 +110,7 @@ CatalogStar DeserializeCatalogStar(DeserializeContext *des, bool inclMagnitude, 
     if (inclMagnitude) {
         result.magnitude = DeserializePrimitive<decimal>(des);
     } else {
-        result.magnitude = -424242; // TODO, what to do about special values, since there's no good ones for ints.
+        result.magnitude = NAN;
     }
     if (inclName) {
         result.name = DeserializePrimitive<int16_t>(des);
@@ -144,8 +165,8 @@ Catalog DeserializeCatalog(DeserializeContext *des, bool *inclMagnitudeReturn, b
     return result;
 }
 
-decimal MagToBrightness(int mag) {
-    return DECIMAL_POW(DECIMAL(10.0), -mag/DECIMAL(250.0));
+decimal MagToBrightness(decimal mag) {
+    return DECIMAL_POW(DECIMAL(10.0), -mag/DECIMAL(2.5));
 }
 
-}
+}  // namespace lost

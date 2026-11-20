@@ -1,26 +1,29 @@
 #include "io.hpp"
 
-#include <cairo/cairo.h>
-#include <stdio.h>
-#include <inttypes.h>
-#include <math.h>
-#include <errno.h>
 #include <assert.h>
-#include <stdlib.h>
+#include <cairo/cairo.h>
+#include <dirent.h>
+#include <errno.h>
 #include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-#include <vector>
-#include <string>
+#include <algorithm>
+#include <chrono>
+#include <cstring>
 #include <fstream>
 #include <iostream>
-#include <memory>
-#include <cstring>
-#include <random>
-#include <algorithm>
 #include <map>
 #include <chrono>
 #include <limits>
+#include <memory>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "attitude-estimators.hpp"
 #include "attitude-utils.hpp"
@@ -69,37 +72,32 @@ UserSpecifiedOutputStream::~UserSpecifiedOutputStream() {
 /// Parse the bright star catalog from the TSV file on disk.
 std::vector<CatalogStar> BscParse(std::string tsvPath) {
     std::vector<CatalogStar> result;
-    FILE *file;
+    FILE* file;
     decimal raj2000, dej2000;
-    int magnitudeHigh, magnitudeLow, name;
+    decimal magnitude;
+    int name;
     char weird;
 
     file = fopen(tsvPath.c_str(), "r");
 
     if (file == NULL) {
         printf("Error opening file: %s\n", strerror(errno));
-        exit(1); // TODO: do we want any other error handling?
+        exit(1);  // TODO: do we want any other error handling?
         return result;
     }
 
-    #ifdef LOST_FLOAT_MODE
-        std::string format = "%f|%f|%d|%c|%d.%d";
-    #else
-        std::string format = "%lf|%lf|%d|%c|%d.%d";
-    #endif
+#ifdef LOST_FLOAT_MODE
+    std::string format = "%f|%f|%d|%c|%f";
+#else
+    std::string format = "%lf|%lf|%d|%c|%lf";
+#endif
 
-    while (EOF != fscanf(file, format.c_str(),
-                         &raj2000, &dej2000,
-                         &name, &weird,
-                         &magnitudeHigh, &magnitudeLow)) {
-        result.push_back(CatalogStar(DegToRad(raj2000),
-                                     DegToRad(dej2000),
-                                     magnitudeHigh*100 + (magnitudeHigh < 0 ? -magnitudeLow : magnitudeLow),
-                                     name));
+    while (EOF != fscanf(file, format.c_str(), &raj2000, &dej2000, &name, &weird, &magnitude)) {
+        result.push_back(CatalogStar(DegToRad(raj2000), DegToRad(dej2000), magnitude, name));
     }
 
     fclose(file);
-    assert(result.size() > 9000); // basic sanity check
+    assert(result.size() > 9000);  // basic sanity check
     return result;
 }
 
@@ -223,15 +221,15 @@ void SurfacePlot(std::string description,
             // Rectangles should be entirely /outside/ the radius of the star, so the star is
             // fully visible.
             cairo_rectangle(cairoCtx,
-                            centroid.position.x - radiusX,
-                            centroid.position.y - radiusY,
-                            radiusX * 2,
-                            radiusY * 2);
+                            (double) (centroid.position.x - radiusX),
+                            (double) (centroid.position.y - radiusY),
+                            (double) (radiusX * 2),
+                            (double) (radiusY * 2));
             cairo_stroke(cairoCtx);
         } else {
             cairo_rectangle(cairoCtx,
-                            DECIMAL_FLOOR(centroid.position.x),
-                            DECIMAL_FLOOR(centroid.position.y),
+                            (double) DECIMAL_FLOOR(centroid.position.x),
+                            (double) DECIMAL_FLOOR(centroid.position.y),
                             1, 1);
             cairo_fill(cairoCtx);
         }
@@ -246,13 +244,13 @@ void SurfacePlot(std::string description,
             const Star &centroid = stars[starId.starIndex];
             cairo_move_to(cairoCtx,
 
-                          centroid.radiusX > DECIMAL(0.0)
-                          ? centroid.position.x + centroid.radiusX + 3
-                          : centroid.position.x + 8,
+                          (double) (centroid.radiusX > DECIMAL(0.0)
+                                    ? centroid.position.x + centroid.radiusX + 3
+                                    : centroid.position.x + 8),
 
-                          centroid.radiusY > DECIMAL(0.0)
-                          ? centroid.position.y - centroid.radiusY + textHeight
-                          : centroid.position.y + 10);
+                          (double) (centroid.radiusY > DECIMAL(0.0)
+                                    ? centroid.position.y - centroid.radiusY + textHeight
+                                    : centroid.position.y + 10));
 
             int plotName = rawStarIndexes ? starId.catalogIndex : (*catalog)[starId.catalogIndex].name;
             cairo_show_text(cairoCtx, std::to_string(plotName).c_str());
@@ -269,7 +267,7 @@ void SurfacePlot(std::string description,
     }
 
     // plot metadata
-    cairo_move_to(cairoCtx, 3, 3 + textHeight);
+    cairo_move_to(cairoCtx, 3, (double) (3 + textHeight));
     cairo_show_text(cairoCtx, metadata.c_str());
 
     cairo_font_options_destroy(cairoFontOptions);
@@ -277,13 +275,6 @@ void SurfacePlot(std::string description,
 }
 
 // ALGORITHM PROMPTERS
-typedef CentroidAlgorithm *(*CentroidAlgorithmFactory)();
-typedef StarIdAlgorithm *(*StarIdAlgorithmFactory)();
-typedef AttitudeEstimationAlgorithm *(*AttitudeEstimationAlgorithmFactory)();
-
-typedef StarIdAlgorithm *(*StarIdAlgorithmFactory)();
-
-typedef AttitudeEstimationAlgorithm *(*AttitudeEstimationAlgorithmFactory)();
 
 SerializeContext serFromDbValues(const DatabaseOptions &values) {
     return SerializeContext(values.swapIntegerEndianness, values.swapDecimalEndianness);
@@ -304,7 +295,22 @@ MultiDatabaseDescriptor GenerateDatabases(const Catalog &catalog, const Database
         SerializeContext ser = serFromDbValues(values);
         SerializePairDistanceKVector(&ser, catalog, minDistance, maxDistance, numBins);
         dbEntries.emplace_back(PairDistanceKVectorDatabase::kMagicValue, ser.buffer);
-    } else {
+    }
+
+    if (values.tetra) {
+        decimal maxFovDeg = values.tetraMaxFov;
+
+        std::vector<uint16_t> catalogPatternStarInds =
+            TetraPreprocessCatalog(catalog, maxFovDeg, values.tetraPatternStarsPerFov);
+        std::cerr << "Number of pattern stars: " << catalogPatternStarInds.size() << std::endl;
+
+        SerializeContext ser = serFromDbValues(values);
+        SerializeTetraDatabase(
+            &ser, catalog, maxFovDeg, catalogPatternStarInds, values.tetraEdgeRatioBins);
+        dbEntries.emplace_back(TetraDatabase::kMagicValue, ser.buffer);
+    }
+
+    if (dbEntries.size() <= 1) {
         std::cerr << "No database builder selected -- no database generated." << std::endl;
         exit(1);
     }
@@ -388,16 +394,11 @@ PngPipelineInput::~PngPipelineInput() {
 }
 
 /// Create a PngPipelineInput using command line options.
-PipelineInputList GetPngPipelineInput(const PipelineOptions &values) {
-    // I'm not sure why, but i can't get an initializer list to work here. Probably something to do
-    // with copying unique ptrs
-    PipelineInputList result;
-    cairo_surface_t *cairoSurface = NULL;
-    std::string pngPath = values.png;
-
-    cairoSurface = cairo_image_surface_create_from_png(pngPath.c_str());
+static std::unique_ptr<PipelineInput> ReadPngPipelineInput(const std::string &pngPath, const PipelineOptions &values) {
+    cairo_surface_t *cairoSurface = cairo_image_surface_create_from_png(pngPath.c_str());
     std::cerr << "PNG Read status: " << cairo_status_to_string(cairo_surface_status(cairoSurface)) << std::endl;
     if (cairoSurface == NULL || cairo_surface_status(cairoSurface) != CAIRO_STATUS_SUCCESS) {
+        std::cerr << "ERROR: Can't read " << pngPath << " as a PNG image." << std::endl;
         exit(1);
     }
 
@@ -406,8 +407,56 @@ PipelineInputList GetPngPipelineInput(const PipelineOptions &values) {
     decimal focalLengthPixels = FocalLengthFromOptions(values, xResolution);
     Camera cam = Camera(focalLengthPixels, xResolution, yResolution);
 
-    result.push_back(std::unique_ptr<PipelineInput>(new PngPipelineInput(cairoSurface, cam, CatalogRead())));
+    std::unique_ptr<PipelineInput> result(new PngPipelineInput(cairoSurface, cam, CatalogRead()));
     cairo_surface_destroy(cairoSurface);
+    return result;
+}
+
+PipelineInputList GetPngPipelineInput(const PipelineOptions &values) {
+    PipelineInputList result;
+    for (const std::string &pngPath : values.png) {
+        result.push_back(ReadPngPipelineInput(pngPath, values));
+    }
+    return result;
+}
+
+/// Every .png file in a directory, in order of file name, as the frames of one sequence.
+static PipelineInputList GetImageDirPipelineInput(const PipelineOptions &values) {
+    DIR *dir = opendir(values.imageDir.c_str());
+    if (dir == NULL) {
+        std::cerr << "ERROR: Can't open directory " << values.imageDir << ": " << strerror(errno) << std::endl;
+        exit(1);
+    }
+    std::vector<std::string> names;
+    while (struct dirent *entry = readdir(dir)) {
+        std::string name = entry->d_name;
+        std::string extension = name.size() > 4 ? name.substr(name.size() - 4) : "";
+        std::transform(extension.begin(), extension.end(), extension.begin(), ::tolower);
+        if (extension != ".png") {
+            continue;
+        }
+        struct stat status;
+        if (stat((values.imageDir + "/" + name).c_str(), &status) != 0) {
+            // broken link or unreadable file: stop instead of skipping a frame
+            std::cerr << "ERROR: Can't read " << values.imageDir << "/" << name << ": " << strerror(errno) << std::endl;
+            exit(1);
+        }
+        // skip directories, pipes, etc. that happen to be named like images
+        if (S_ISREG(status.st_mode)) {
+            names.push_back(name);
+        }
+    }
+    closedir(dir);
+    if (names.empty()) {
+        std::cerr << "ERROR: No .png files in " << values.imageDir << std::endl;
+        exit(1);
+    }
+    std::sort(names.begin(), names.end());
+
+    PipelineInputList result;
+    for (const std::string &name : names) {
+        result.push_back(ReadPngPipelineInput(values.imageDir + "/" + name, values));
+    }
     return result;
 }
 
@@ -511,14 +560,14 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
                                                bool shotNoise,
                                                int oversampling,
                                                int numFalseStars,
-                                               int falseStarMinMagnitude,
-                                               int falseStarMaxMagnitude,
-                                               int cutoffMag,
+                                               decimal falseStarMinMagnitude,
+                                               decimal falseStarMaxMagnitude,
+                                               decimal cutoffMag,
                                                decimal perturbationStddev,
                                                // pixels expected to receive this many photons or
                                                // fewer from a star are not simulated for it.
                                                decimal interestingThreshold)
-    : camera(camera), attitude(attitude), catalog(catalog) {
+    : camera(camera), attitude(attitude), catalog(catalog), centroidsOnly(centroidsOnly) {
 
     assert(falseStarMaxMagnitude <= falseStarMinMagnitude);
     assert(perturbationStddev >= DECIMAL(0.0));
@@ -547,13 +596,11 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
     // multiply up proportionally!
     decimal zeroMagPeakPhotonDensity = zeroMagTotalPhotons / (2*DECIMAL_M_PI * starSpreadStdDev*starSpreadStdDev);
 
-    // TODO: Is it 100% correct to just copy the standard deviation in both dimensions?
-    std::normal_distribution<decimal> perturbation1DDistribution(DECIMAL(0.0), perturbationStddev);
-
     Catalog catalogWithFalse = catalog;
 
     std::uniform_real_distribution<decimal> uniformDistribution(DECIMAL(0.0), DECIMAL(1.0));
-    std::uniform_int_distribution<int> magnitudeDistribution(falseStarMaxMagnitude, falseStarMinMagnitude);
+    std::uniform_real_distribution<decimal> magnitudeDistribution(falseStarMaxMagnitude,
+                                                                  falseStarMinMagnitude);
     for (int i = 0; i < numFalseStars; i++) {
         decimal ra = uniformDistribution(*rng) * 2*DECIMAL_M_PI;
         // to be uniform around sphere. Borel-Kolmogorov paradox is calling
@@ -607,6 +654,7 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
             // for input, though, add perturbation and stuff.
             Star inputStar = star;
             if (perturbationStddev > DECIMAL(0.0)) {
+                std::normal_distribution<decimal> perturbation1DDistribution(DECIMAL(0.0), perturbationStddev);
                 // clamp to within 2 standard deviations for some reason:
                 inputStar.position.x += std::max(std::min(perturbation1DDistribution(*rng), 2*perturbationStddev), -2*perturbationStddev);
                 inputStar.position.y += std::max(std::min(perturbation1DDistribution(*rng), 2*perturbationStddev), -2*perturbationStddev);
@@ -614,9 +662,9 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
             // If it got perturbed outside of the sensor, don't add it.
             if (camera.InSensor(inputStar.position)
                 // and also don't add it if it's too dim.
-                && (cutoffMag >= 10000 // but always add the star if the cutoff is very high
+                && (cutoffMag >= 100 // but always add the star if the cutoff is very high
                     || !isTrueStar // and always add the false stars
-                    || std::bernoulli_distribution(CentroidImagingProbability(catalogStar.magnitude, cutoffMag))(*rng))) {
+                    || std::bernoulli_distribution((double) CentroidImagingProbability(catalogStar.magnitude, cutoffMag))(*rng))) {
                 inputStars.push_back(inputStar);
                 if (isTrueStar) {
                     inputStarIds.push_back(StarIdentifier(inputStars.size()-1, i));
@@ -683,7 +731,7 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
         }
     }
 
-    std::normal_distribution<decimal> readNoiseDist(DECIMAL(0.0), readNoiseStdDev);
+    std::normal_distribution<decimal> standardNormalDist(DECIMAL(0.0), DECIMAL(1.0));
 
     // convert from photon counts to observed pixel brightnesses, applying noise and such.
     imageData = std::vector<unsigned char>(image.width*image.height);
@@ -695,7 +743,7 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
         curBrightness += darkCurrent;
 
         // read noise (Gaussian)
-        curBrightness += readNoiseDist(*rng);
+        curBrightness += readNoiseStdDev * standardNormalDist(*rng);
 
         // shot noise (Poisson), and quantize
         long quantizedPhotons;
@@ -709,8 +757,13 @@ GeneratedPipelineInput::GeneratedPipelineInput(const Catalog &catalog,
                 std::cout << "ERROR: One of the pixels had too many photons. Generated image would not be physically accurate, exiting." << std::endl;
                 exit(1);
             }
-            std::poisson_distribution<long> shotNoiseDist(photonsBuffer[i]);
-            quantizedPhotons = shotNoiseDist(*rng);
+            // std::poisson_distribution requires mean > 0
+            if (photons > DECIMAL(0.0)) {
+                std::poisson_distribution<long> shotNoiseDist((double) photons);
+                quantizedPhotons = shotNoiseDist(*rng);
+            } else {
+                quantizedPhotons = 0;
+            }
         } else {
             quantizedPhotons = round(photonsBuffer[i]);
         }
@@ -801,9 +854,9 @@ PipelineInputList GetGeneratedPipelineInput(const PipelineOptions &values) {
                 values.generateShotNoise,
                 values.generateOversampling,
                 values.generateNumFalseStars,
-                (values.generateFalseMinMag * 100),
-                (values.generateFalseMaxMag * 100),
-                (values.generateCutoffMag * 100),
+                values.generateFalseMinMag,
+                values.generateFalseMaxMag,
+                values.generateCutoffMag,
                 values.generatePerturbationStddev,
                 values.generateInterestingThreshold);
 
@@ -817,13 +870,13 @@ PipelineInputList GetGeneratedPipelineInput(const PipelineOptions &values) {
     return result;
 }
 
-typedef PipelineInputList (*PipelineInputFactory)();
-
 /// Come up with a list of pipeline inputs based on command line options.
 PipelineInputList GetPipelineInput(const PipelineOptions &values) {
 
-    if (values.png != "") {
+    if (!values.png.empty()) {
         return GetPngPipelineInput(values);
+    } else if (values.imageDir != "") {
+        return GetImageDirPipelineInput(values);
     } else {
         return GetGeneratedPipelineInput(values);
     }
@@ -900,7 +953,21 @@ Pipeline SetPipeline(const PipelineOptions &values) {
     } else if (values.idAlgo == "gv") {
         result.starIdAlgorithm = std::unique_ptr<StarIdAlgorithm>(new GeometricVotingStarIdAlgorithm(DegToRad(values.angularTolerance)));
     } else if (values.idAlgo == "py") {
-        result.starIdAlgorithm = std::unique_ptr<StarIdAlgorithm>(new PyramidStarIdAlgorithm(DegToRad(values.angularTolerance), values.estimatedNumFalseStars, values.maxMismatchProb, 1000));
+        result.starIdAlgorithm = std::unique_ptr<StarIdAlgorithm>(new PyramidStarIdAlgorithm(
+            DegToRad(values.angularTolerance), values.estimatedNumFalseStars,
+            values.maxMismatchProb, 1000));
+    } else if (values.idAlgo == "tetra") {
+        TetraStarIdAlgorithm::PairingMode pairingMode;
+        if (values.tetraPairingMode == "triad") {
+            pairingMode = TetraStarIdAlgorithm::TRIAD_PERMUTATION;
+        } else if (values.tetraPairingMode == "centroid-radius") {
+            pairingMode = TetraStarIdAlgorithm::CENTROID_RADIUS;
+        } else {
+            std::cerr << "Illegal tetra pairing mode: " << values.tetraPairingMode << std::endl;
+            exit(1);
+        }
+        result.starIdAlgorithm = std::unique_ptr<StarIdAlgorithm>(
+            new TetraStarIdAlgorithm(pairingMode, values.tetraPatternSearchRange, values.tetraPatternMatchTolerance));
     } else if (values.idAlgo != "") {
         std::cout << "Illegal id algorithm." << std::endl;
         exit(1);
@@ -962,7 +1029,7 @@ PipelineOutput Pipeline::Go(const PipelineInput &input) {
         result.centroidingTimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 
         // MAGNITUDE FILTERING
-        int minMagnitude = centroidMinMagnitude;
+        decimal minMagnitude = centroidMinMagnitude;
         if (centroidMinStars > 0
             // don't need to filter if we don't even have that many stars
             && centroidMinStars < (int)unfilteredStars.size()) {
@@ -1535,9 +1602,10 @@ static void PipelineComparatorPrintAttitude(std::ostream &os,
                                             const PipelineInputList &,
                                             const std::vector<PipelineOutput> &actual,
                                             const PipelineOptions &) {
-    assert(actual.size() == 1);
-    assert(actual[0].attitude);
-    PrintAttitude(os, "", *actual[0].attitude);
+    for (const PipelineOutput &output : actual) {
+        assert(output.attitude);
+        PrintAttitude(os, "", *output.attitude);
+    }
 }
 
 static void PipelineComparatorPrintExpectedAttitude(std::ostream &os,
@@ -1792,8 +1860,8 @@ void PipelineComparison(const PipelineInputList &expected,
                               PipelineComparatorStarIds, values.compareStarIds, false);
     }
     if (values.printAttitude != "") {
-        LOST_PIPELINE_COMPARE(actual[0].attitude && actual.size() == 1,
-                              "--print-attitude requires exactly 1 output image, and for attitude to be available on that output image. " + std::to_string(actual.size()) + " many output images were provided.",
+        LOST_PIPELINE_COMPARE(std::all_of(actual.begin(), actual.end(), [](const PipelineOutput &output) { return output.attitude != nullptr; }),
+                              "--print-attitude requires attitude to be available on every output image. " + std::to_string(actual.size()) + " many output images were provided.",
                               PipelineComparatorPrintAttitude, values.printAttitude, false);
     }
     if (values.printExpectedAttitude != "") {
