@@ -163,19 +163,19 @@ Output on Linux (shortened):
 image: /home/you/example-output/raw_input.png
 true attitude: Attitude(ra_deg=88.0, de_deg=7.0, roll_deg=0.0, quaternion=(...))
 stars in frame: 155
-centroids found: 6
-stars identified: 5 (0 of them wrong)
-estimated attitude: Attitude(ra_deg=88.00046, de_deg=6.99366, roll_deg=0.08425, quaternion=(...))
-attitude error (deg): 0.0844
-attitude from the PNG: Attitude(ra_deg=88.00045, de_deg=6.99367, roll_deg=0.08414, quaternion=(...))
-noise 0.0: 33 stars identified (0 wrong), attitude error 0.0054 deg
-noise 0.1: 4 stars identified (0 wrong), attitude error 0.134 deg
-noise 0.2: 0 stars identified (0 wrong), attitude error None deg
+centroids found: 5
+stars identified: 4 (0 of them wrong)
+estimated attitude: Attitude(ra_deg=88.00118, de_deg=7.00102, roll_deg=0.00110, quaternion=(...))
+attitude error (deg): 0.0018
+attitude from the PNG: Attitude(ra_deg=88.00120, de_deg=7.00100, roll_deg=0.00126, quaternion=(...))
+noise 0.0: 32 stars identified (0 wrong), attitude error 0.0396 deg
+noise 0.1: 4 stars identified (0 wrong), attitude error 0.0652 deg
+noise 0.2: 4 stars identified (4 wrong), attitude error 138.9 deg
 ```
 
-Numbers differ slightly on macOS: its C++ standard library draws different random noise from the
-same seed. Star identification can also return wrong matches on noisy images, which the
-`(... wrong)` count shows.
+The last line is the [known issue](#known-issue-confident-wrong-answers): at high noise, star
+identification can match the wrong stars, and the `(4 wrong)` count shows it. Numbers differ slightly
+on macOS, whose C++ standard library draws different random noise from the same seed.
 
 What happens:
 
