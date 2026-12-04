@@ -1,49 +1,75 @@
 # LOST Python API
 
-A Python interface to [LOST](https://github.com/UWCubeSat/lost), the Husky Satellite Lab's open-source
-star tracker.
+`lost_api` is a Python interface to [LOST](https://github.com/UWCubeSat/lost), the University of
+Washington Husky Satellite Lab's open-source star tracker. A star tracker uses a photo of the sky
+to work out how a camera is oriented. LOST is a C++ command-line program called `lost`. The Python
+package starts it as a separate process and reads its output files into Python objects.
 
-## What this does
-
-A star tracker is a camera on a spacecraft that photographs the stars and works out which way the
-spacecraft is pointing. LOST does this in three steps:
-
-1. **Find the stars** in the photo (centroiding).
-2. **Recognize them**: match the pattern of dots to known stars in a catalog (star identification).
-3. **Compute the pointing direction** from where those known stars appear (attitude estimation).
-
-LOST can also **make realistic fake star photos** for any pointing direction, with noise, blur and
-fake stars, so you can test the steps above against a known right answer.
-
-This package lets you do all of that from Python: make test images, solve real or test images, and
-measure how often the answer is right, without touching LOST's C++ code or its command line.
+LOST finds bright spots, matches their pattern to known stars, and calculates the camera's
+orientation. It can also generate test images with known answers so you can measure how well
+the tracker works.
 
 ### Key terms
 
 | Term | Meaning |
 |---|---|
-| Attitude | Which way the camera points. Given as right ascension (`ra`), declination (`de`) and `roll`, in degrees, or as a quaternion. |
-| Centroid | The center of one bright dot in the image, in pixels from the top left corner. |
-| Star identification (star ID) | Deciding which catalog star each centroid is. Methods: `pyramid` (LOST's default), `tetra`, `geometric-voting`. |
-| Database | A file of precomputed star patterns that star ID searches. Built automatically and cached. |
-| Field of view (FOV) | How wide the camera sees, in degrees. LOST's default camera has a 20 degree FOV. |
-| Read noise | Random brightness noise from the camera sensor. Higher values make images harder to solve. |
-| Seed | A number that fixes the random noise, so the same seed makes the same image. |
-
-### How it works
-
-LOST is a program called `lost`. Each Python call builds a `lost` command from your settings, runs
-it, and reads LOST's output files back into Python objects. [COMMANDS.md](COMMANDS.md) lists the
-exact `lost` command behind each Python function.
+| Centroid | The estimated center of a bright spot. LOST reports `x` to the right and `y` down, in pixels from the upper-left corner. The first pixel's center is at `(0.5, 0.5)`. |
+| Catalog | A list of known stars, with their positions in the sky, brightnesses, and IDs. LOST uses the Yale Bright Star Catalog. A catalog ID is the star's number in that list. |
+| Magnitude | A measure of a star's apparent brightness. Lower numbers mean brighter stars. |
+| Star identification (star ID) | Matching the spots in the image to catalog stars. Pyramid, Tetra, and geometric voting are three methods for doing this. |
+| Attitude | The camera's orientation, including where it points and how it is turned. Right ascension (RA) is like longitude on the sky. Declination (DE) is the angle north or south of the sky's equator. Roll is the rotation about the camera's pointing direction. LOST reports all three in degrees. |
+| Field of view (FOV) | The angle a camera sees across an image. In `Camera`, the FOV setting is the angle across the image's width. |
+| Database | A file made from the catalog, with star patterns or pair distances calculated in advance so the matching method can look them up quickly. |
 
 ## Install
 
-You need Python 3.10 or newer. On Windows, use WSL (Linux on Windows) for the source install below.
+Use Python 3.10 or newer.
 
-### Current version (0.5.0): install from source
+### Option 1. Install a prebuilt wheel
 
-Version 0.5.0 adds the `tasks` and `raw` layers described below. Its prebuilt wheels are not
-published yet, so build it from source. On Linux or WSL:
+[Version 0.5.0](https://github.com/kedar-chintalapati/python-wrapper-st/releases/tag/v0.5.0)
+is available in the wheels below. A wheel is one `.whl` file containing the API, a compiled
+`lost`, and everything LOST needs. Nothing has to be compiled.
+
+| Platform | Wheel |
+|---|---|
+| Linux or WSL on Intel/AMD, with glibc 2.28+ (Ubuntu 20.04+, Debian 11+, RHEL 8+) | [lost_python_api-0.5.0-py3-none-manylinux_2_28_x86_64.whl](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.5.0/lost_python_api-0.5.0-py3-none-manylinux_2_28_x86_64.whl) |
+| Windows on Intel/AMD | [lost_python_api-0.5.0-py3-none-win_amd64.whl](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.5.0/lost_python_api-0.5.0-py3-none-win_amd64.whl) |
+
+Create a virtual environment, an isolated Python installation for this package. On Linux or WSL
+(Windows Subsystem for Linux), activate it and install directly from the wheel URL.
+
+```bash
+python3 -m venv ~/lost-env
+source ~/lost-env/bin/activate
+python -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.5.0/lost_python_api-0.5.0-py3-none-manylinux_2_28_x86_64.whl"
+python -m lost_api
+```
+
+On Windows PowerShell, use the environment's Python executable directly.
+
+```powershell
+py -m venv $HOME\lost-env
+& $HOME\lost-env\Scripts\python.exe -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.5.0/lost_python_api-0.5.0-py3-none-win_amd64.whl"
+& $HOME\lost-env\Scripts\python.exe -m lost_api
+```
+
+The optional `[images]` adds NumPy and Pillow. The install check, `python -m lost_api`, prints
+the package version and the paths to `lost` and the star catalog. The last line starts with
+`self-test passed` on success.
+
+There is no 0.5.0 wheel for macOS or Linux on ARM yet. Use [Option 2](#option-2-install-from-source)
+on those platforms. On Apple Silicon with macOS 15 or newer, you can also use the older
+[v0.3.1 Apple Silicon wheel](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl)
+as the URL in the Linux install command. That version has only the [pipeline layer](#pipeline-layer).
+
+### Option 2. Install from source
+
+Build from source to change LOST or the API, or to use a platform without a wheel.
+On Windows, use WSL. In WSL, clone into the Linux home folder (`~`).
+Creating a virtual environment on a Windows drive under `/mnt/c` can be very slow.
+On macOS, see the [Homebrew dependencies and Mac build instructions](packaging/MAC-TESTING.md).
+On Linux or WSL, run the following.
 
 ```bash
 sudo apt install g++ make groff xxd libcairo2-dev libeigen3-dev python3-venv
@@ -57,73 +83,38 @@ python -m pip install -e '.[images]'      # installs lost_api, plus numpy and Pi
 python -m lost_api                        # checks the install: ends with "self-test passed"
 ```
 
-On WSL, clone into your Linux home folder (`~`), not a Windows folder under `/mnt/c`. WSL is very
-slow on Windows folders: creating the environment there can take minutes and look stuck.
-
-`[images]` is optional. Without it, images come back as `GrayImage` objects instead of numpy arrays.
-
-If pip says `externally-managed-environment`, it ran outside the environment: run
-`source .venv/bin/activate` and try again. If the environment is broken, delete it with
-`rm -rf .venv` and repeat the last four commands.
-
-After changing LOST's C++ code in `src/`, run `make release` again. Python changes take effect
-immediately.
-
-### Older version (0.3.1): prebuilt wheel, no compiling
-
-A wheel is one `.whl` file containing the API and a compiled `lost`, so nothing needs building. The
-latest published one is [v0.3.1](https://github.com/kedar-chintalapati/python-wrapper-st/releases/tag/v0.3.1).
-It has only the pipeline layer: the `tasks` and `raw` examples in this README need 0.5.0.
-
-| Your machine | Wheel |
-|---|---|
-| Linux or WSL, Intel/AMD | [`lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl) |
-| Windows, Intel/AMD | [`lost_python_api-0.3.1-py3-none-win_amd64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-win_amd64.whl) |
-| Apple Silicon Mac, macOS 15+ | [`lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl) |
-
-pip downloads and installs it in one step. Linux, WSL or Mac (use the Mac wheel's link on a Mac):
-
-```bash
-python3 -m venv ~/lost-env
-source ~/lost-env/bin/activate
-python -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl"
-python -m lost_api
-```
-
-Windows (PowerShell):
-
-```powershell
-py -m venv $HOME\lost-env
-& $HOME\lost-env\Scripts\python.exe -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-win_amd64.whl"
-& $HOME\lost-env\Scripts\python.exe -m lost_api
-```
+After changing C++ code in `src/`, run `make release` again. The `-e` install uses the Python
+files directly from the checkout, so Python edits take effect the next time you run a script.
+If pip reports `externally-managed-environment`, run `source .venv/bin/activate` and try again.
+To recreate a broken source environment, run `rm -rf .venv` from the checkout and repeat the last
+four install commands.
 
 ## Your first script
 
-Save this as `first.py`, anywhere:
+Use the `tasks` module to make a test image and solve it. `tasks.simulate()` returns a `Shot`,
+which holds a generated PNG and the known attitude used to make it. Read noise is random variation
+in pixel brightness that mimics sensor readout. Here `read_noise_stddev=0.05` sets the typical
+variation (standard deviation) to 5% of the full black-to-white range. A seed is the integer starting
+point for the random generator. Reuse it with the same settings and LOST build for a repeatable test.
+
+Save this as `first.py`.
 
 ```python
 from lost_api import tasks
 
-# Make a fake star photo of a known part of the sky (the default is Orion).
 shot = tasks.simulate(read_noise_stddev=0.05, seed=3)
 print(shot)
 
-# Ask the star tracker which way the camera was pointing.
-fix = shot.solve()
-print(fix.attitude)        # the answer: ra, de, roll in degrees
-print(fix.passed_check)    # True if the answer agrees with the sky (see below)
-print(fix.error_deg)       # how far off it is (known only for fake images)
+solution = shot.solve()
+print(solution.attitude)
+print(solution.passed_check)
+print(solution.error_deg)
 ```
 
-Run it with the environment active (`source .venv/bin/activate`, or `source ~/lost-env/bin/activate`
-for a wheel):
+Run `python first.py` in the active environment. With the Windows wheel setup above, run
+`& $HOME\lost-env\Scripts\python.exe first.py`.
 
-```bash
-python first.py
-```
-
-Output:
+Example output from a run with the default simulated view near Orion.
 
 ```
 Shot of 155 stars at RA 88.000, DE 7.000, roll 0.000 deg
@@ -132,66 +123,87 @@ True
 0.0074...
 ```
 
-The answer is 0.007 degrees from the truth. To solve a real photo instead, give its file and your
-camera's field of view: `tasks.solve("photo.png", Camera(fov_deg=20))`, with
-`from lost_api import Camera`.
+`shot.solve()` returns a `Solution`. Its `attitude` is an `Attitude` object. It gives RA, DE,
+and roll in degrees and a *quaternion*, a four-number rotation in `(real, i, j, k)` order.
+`error_deg` is the smallest rotation from the answer to the known attitude, in degrees.
+`passed_check` tells you whether enough bright stars appeared near the positions predicted by the
+answer. The check also works on real images. See [the measured results](#known-issue-confident-wrong-answers).
 
-`passed_check` matters because LOST sometimes returns a confident but wrong answer on noisy images
-(see [Known issue](#known-issue-confident-wrong-answers)). The check compares the answer with where
-the brightest stars should appear. Treat an answer that fails it as no answer.
+### Camera
 
-## Three layers: which one to use
+A `Camera` tells LOST how much sky each pixel covers. Import it with `from lost_api import Camera`.
+Choose one of these forms for the image you will actually solve.
 
-The API comes in three layers. Pick by how much control you want:
+- `Camera.from_fov(20)` or `Camera(fov_deg=20)` sets `fov_deg`, the horizontal field of view,
+  to 20 degrees.
+  Look up or measure the horizontal angle for the lens and image mode in use. A diagonal FOV spec
+  gives a different angle. Match the field of view to the image's crop.
+- `Camera.from_optics(focal_length_mm=12, pixel_size_um=3.45)` uses the lens focal length
+  `focal_length_mm` in millimeters and the sensor pixel pitch `pixel_size_um` in micrometers.
+  Use the actual focal length for your lens or zoom setting. Look up the pixel pitch (the distance
+  between neighboring pixel centers) in the sensor specs. Use the effective pitch if the camera
+  combines or resamples pixels. LOST derives the FOV from these values and the image width.
 
-| If you want to... | Use | Example |
+The numbers are examples. Use your own camera's values. A wrong value gives LOST the wrong angles
+between detected stars, which can lead to no answer or a wrong attitude. FOV must be positive and
+at most 179.999 degrees. Both optics values must be positive if you choose that form. `Camera()`
+uses LOST's 20-degree horizontal default. The same default applies if you omit the camera when
+simulating. For `tasks.solve()` with a bare file or pixel array, supply a `Camera` explicitly.
+
+```python
+from lost_api import Camera, tasks
+
+camera = Camera.from_fov(20)  # Use the horizontal field of view of your image.
+solution = tasks.solve("photo.png", camera)
+if solution.passed_check:
+    print(solution.attitude)
+```
+
+A plain PNG has no known attitude in this API, so `solution.error_deg` is `None`.
+You can keep a generated image with `shot.save("my.png")`.
+
+## Which layer to use
+
+| Layer | Use it for | Import |
 |---|---|---|
-| Get answers with good defaults: make test images, solve images, compare methods | `tasks` | `tasks.solve(shot)` |
-| Choose every algorithm, setting and output file of each LOST step | `pipeline` | `LostRunner().run_image(path, camera, centroid=CentroidConfig(algorithm="iwcog"), ...)` |
-| Run a `lost` command line yourself | `raw` | `raw.run("pipeline --help")` |
-
-Start with `tasks`. Move down a layer only for the step you need to control. Each layer is a
-module, imported as `from lost_api import tasks, pipeline, raw`. Writing `tasks.solve(...)` or
-`pipeline.LostRunner(...)` keeps the layer visible in your code. Older scripts that use
-`from lost_api import LostRunner` still work: that is the pipeline layer.
-
-The layers work together:
-
-- **Results from any layer can go into any other.** Every function that takes an image also accepts
-  a `Shot`, `Solution` or `PipelineResult`. It uses that image's pixels and camera.
-- **Each result shows the layer below.** `shot.result` and `fix.result` are the pipeline results
-  underneath. A pipeline result's `.args` is the exact `lost` command, which `raw.run` can rerun.
-- **Results remember how they were made**: their `camera`, `generation` settings and `stages`.
-  `tasks.solve(result, **result.stages)` solves again with the same stage settings.
-- **Task functions take pipeline settings** (`centroid=`, `star_id=`, `attitude=`, `generation=`)
-  and a `runner=`, so you can set one step yourself and leave the rest to the defaults.
-
-The quick start below shows all of this in one script.
+| 3. [Tasks](#tasks-layer) | Generate a test image, solve an image, or compare methods with settings chosen for you. | `from lost_api import tasks` |
+| 2. [Pipeline](#pipeline-layer) | Choose each stage, meaning one step of the tracker, and set its options. `LostRunner` runs LOST and returns the parsed results. | `from lost_api import pipeline` or `from lost_api import LostRunner` |
+| 1. [Raw](#raw-layer) | Supply the arguments to `lost` yourself and get its text output. | `from lost_api import raw` |
 
 ## Writing and running a script
 
-1. Save your script anywhere, for example `~/star-tests/run.py`. It does not need to be inside this
-   repo. Once installed, `lost_api` is importable from anywhere and finds `lost` by itself.
-2. Open a terminal and activate the environment you installed into (once per terminal), for example:
-   ```bash
-   source ~/lost-env/bin/activate
-   ```
-3. Run it:
-   ```bash
-   python ~/star-tests/run.py
-   ```
+Save your script anywhere. An installed package can locate LOST and the catalog from outside the
+source checkout. Activate the environment in each Bash terminal with `source ~/lost-env/bin/activate`
+for a wheel or `source .venv/bin/activate` from the source checkout. Run `python path/to/script.py`.
+For the Windows wheel, use `& $HOME\lost-env\Scripts\python.exe path\to\script.py`.
 
-Relative `output_dir` paths are relative to the folder you run the script from. Results without an
-`output_dir` go to a temporary folder: with `tasks`, it is deleted when the script ends (use
-`shot.save("my.png")` to keep an image); with `pipeline`, when the `with LostRunner()` block ends.
+To run from a source checkout without installing the Python package, use
+`PYTHONPATH=~/python-wrapper-st/python python3 run.py` on Linux or WSL. If you keep the program and
+catalog elsewhere, set the `LOST_BINARY` and `LOST_BSC_PATH` environment variables to their paths.
 
-If you skipped `pip install`, run scripts with `PYTHONPATH=~/python-wrapper-st/python python3 run.py`
-instead. If `./lost` lives somewhere else, set `LOST_BINARY=/path/to/lost` and
-`LOST_BSC_PATH=/path/to/bright-star-catalog.tsv`.
+Relative file and output folder paths start from the current directory of your terminal.
+By default, task files stay in a temporary folder until Python exits. Pipeline files in the default work folder stay
+until the [runner](#lostrunner) closes. Pass `output_dir` to a pipeline
+run to keep its files, or use `Shot.save(path)` to keep a task's PNG.
 
-## Quick start: all three layers
+## Quick start with all three layers
 
-This is [python/examples/layers.py](python/examples/layers.py).
+Run [python/examples/layers.py](python/examples/layers.py) with
+`python python/examples/layers.py` from the checkout.
+
+- `tasks.evaluate()` runs a simulated test for each method and setting. Here it compares Pyramid
+  and Tetra on 20 views per read-noise setting and prints an [Evaluation table](#evaluate).
+- `pipeline.LostRunner()` makes an object that runs LOST. In a `with` block it cleans up its
+  temporary files on exit. `identify()` runs all three tracker stages and returns a [PipelineResult](#results).
+  Here `CentroidConfig(algorithm="iwcog")` selects a method that repeatedly refines the
+  brightness-weighted center of each spot. `lost.check_attitude(result)` returns the
+  [sky check](#checking-an-attitude), which the example attaches with `tasks.Solution(result, check)`.
+- A `Shot` or `Solution` keeps its pipeline result in `.result`. The pipeline result keeps the
+  camera and the stage settings it used in `.camera` and `.stages`. `**result.stages` supplies those
+  settings as named arguments. It also keeps the LOST arguments in `.args`.
+- `raw.run()` executes the saved arguments in the same output folder with the same executable.
+  `raw.read_output()` reads one of the text files as a dictionary. A final raw command prints the
+  known attitude of a newly generated image to standard output.
 
 ```python
 from lost_api import pipeline, raw, tasks
@@ -225,7 +237,7 @@ with pipeline.LostRunner() as lost:
 print(raw.run("pipeline --generate 1 --print-expected-attitude -").stdout)
 ```
 
-Output on Linux (the last command's output shortened):
+Recorded Linux output. The last command's output is shortened.
 
 ```
 Shot of 155 stars at RA 88.000, DE 7.000, roll 0.000 deg
@@ -244,24 +256,21 @@ expected_attitude_ra 88
 ...
 ```
 
-What happens:
-
-1. `simulate` renders an image and records its truth. `shot.solve()` solves that PNG and scores the
-   answer against the truth.
-2. Solving the file by path works too, but a plain file carries no camera, so it is passed. With no
-   truth, there is no error to report.
-3. `evaluate` renders and solves 20 images per row. `wrong` counts answers more than 1 degree off.
-   At read noise 0.15 many answers are confidently wrong, and `wrong_passed_check` is 0: the check
-   flagged each one (see the [known issue](#known-issue-confident-wrong-answers)).
-4. The pipeline layer runs the same shot with a different centroid algorithm. Wrapping its result in
-   `tasks.Solution` adds the check, and `tasks.solve(result, **result.stages)` solves again with
-   the stages the result remembers.
-5. The raw layer reruns that exact command and reads LOST's output file directly.
+Passing `shot.path` gives the solver just a PNG, so the Tetra line has no measured error.
+The pipeline `identify()` call also uses just the image and its camera. The check still works in both
+cases because it compares the found attitude to detections in the image. In the table, `wrong`
+counts answers more than 1 degree from the known attitude.
 
 ## Pipeline example
 
-This is [python/examples/example.py](python/examples/example.py). Run it with
-`python python/examples/example.py`.
+Run [python/examples/example.py](python/examples/example.py) with
+`python python/examples/example.py` from the checkout.
+
+The example makes a `GenerationConfig`, a set of instructions for simulating an image. It sets
+the image size in pixels, the camera angles in degrees, and the random seed. `false_stars=20`
+adds 20 artificial stars at random positions across the sky. Only those in view affect the image.
+The other three configs select the settings for finding spots, matching stars, and estimating
+attitude. Empty config constructors select the [stage defaults](#stage-configs).
 
 ```python
 from dataclasses import replace
@@ -304,7 +313,7 @@ with LostRunner() as lost:
               f"attitude error {run.attitude_error_deg} deg")
 ```
 
-Output on Linux (shortened):
+Recorded Linux output, shortened.
 
 ```
 stars in frame: 155
@@ -315,102 +324,124 @@ noise 0.1: 4 stars identified (0 wrong), attitude error 0.0652 deg
 noise 0.2: 4 stars identified (4 wrong), attitude error 138.9 deg
 ```
 
-The last line is the [known issue](#known-issue-confident-wrong-answers): at high noise, star
-identification can match the wrong stars, and the `(4 wrong)` count shows it. Numbers differ slightly
-on macOS, whose C++ standard library draws different random noise from the same seed.
-
-What happens:
-
-1. `generate` renders one image. `example-output/` gets `raw_input.png`, annotated `input.png` and
-   `expected.png`, and LOST's text files with the true centroids and attitude.
-2. `run_generated` renders the same scene (same seed) and runs all three stages on it. Because LOST
-   knows the truth for generated images, the result includes the error.
-3. `identify` runs the stages on a PNG file, the same as it would for a real camera image.
-4. `run_generated_many` runs one image per config, in parallel. `replace` copies a config with one
-   field changed.
+`generate()` saves the raw PNG, annotated images, and text files with the known star positions and
+attitude in `example-output/`. `run_generated()` generates the same image from the same settings
+and scores the result against the known answer. `identify()` solves the saved PNG. For the noise
+test, `dataclasses.replace()` copies the settings with a different read noise value, and
+`run_generated_many()` returns the results in input order. In the last line, all four star
+identifications were wrong. See the [known issue](#known-issue-confident-wrong-answers).
 
 ## Reference
 
-### Tasks layer (`lost_api.tasks`)
+### Tasks layer
 
-Every function takes `runner=None`, meaning `default_runner()`: one shared `LostRunner` whose files
-are deleted when Python exits. Pass your own `LostRunner` to choose folders, caching or the `lost`
-program.
+Import with `from lost_api import tasks`. The tasks make images, solve them, and count outcomes.
+For simulation and evaluation, an omitted `camera` uses a 20-degree horizontal field of view.
+See [Camera](#camera) to supply your own. All three functions accept `runner`. You can leave it
+out. `tasks.default_runner()` provides a shared [LostRunner](#lostrunner) that runs LOST and removes
+its temporary files at Python exit. Pass your own to choose where files go or which program to run.
+
+#### Simulate
 
 ```python
 simulate(camera=None, attitude=None, *, generation=None, runner=None, **options) -> Shot
 ```
 
-Renders a synthetic image and records its truth. Settings apply in order: `generation` (default
-`GenerationConfig()`, LOST's defaults), then `options` (any `GenerationConfig` field, such as
-`read_noise_stddev`, `seed` or `x_resolution`), then `attitude`. `attitude` is `(ra, de)` (roll 0),
-`(ra, de, roll)` in degrees, an `Attitude`, `"random"`, or `None` to keep the configured attitude
-(by default RA 88, DE 7: Orion). `camera=None` means a 20 degree field of view. `centroids_only`
-generation is refused here; use the pipeline layer for it.
+`simulate()` returns a `Shot` with one PNG and the answer used to generate it. The default image is
+1024 by 1024 pixels. The default attitude is RA 88, DE 7, roll 0 degrees. Set `attitude` to
+`(ra_deg, de_deg)` for zero roll, `(ra_deg, de_deg, roll_deg)`, a returned `Attitude`, or
+`"random"` to pick a pointing direction and roll from the seed. `None` keeps the generation
+settings. For example, `tasks.simulate(attitude=(90, 10), x_resolution=512, seed=7)`.
+
+To change other simulation settings, pass [GenerationConfig fields](#generationconfig) as named
+arguments. Read noise, seed, and image size work this way. You can also pass a reusable
+`GenerationConfig(...)` as `generation`. Named options override that object, and `attitude` is
+applied last. A `Shot` always needs pixels. For star positions only, see
+[the pipeline stage rules](#choosing-stages).
+
+| `Shot` member | Meaning |
+|---|---|
+| `path`, `save(path)` | Path of the PNG. `save` copies it and returns the new path. |
+| `truth`, `stars` | Known `Attitude` and the expected image positions as [Centroid](#results) objects, with IDs for catalog stars. |
+| `camera`, `load_image()` | Camera used to generate the image. `load_image()` returns a NumPy array if NumPy is installed, otherwise a [GrayImage](#images). |
+| `solve(method=None, **options)` | Calls `tasks.solve()` on this shot, using the runner that made it by default. Pass any other solve options by name. |
+| `runner`, `result` | Runner that made the shot and its [PipelineResult](#results). |
+
+#### Solve
 
 ```python
 solve(image, camera=None, *, method=None, centroid=None, star_id=None, attitude=None,
       check=True, runner=None) -> Solution
 ```
 
-Finds the attitude of `image` and checks it against the sky.
-
 | Parameter | Meaning |
 |---|---|
-| `image` | A `Shot`, `Solution` or `PipelineResult` (its PNG is solved, and its truth, if any, scores the answer), or a PNG path, numpy array or `GrayImage`. |
-| `camera` | Required for a path or array. For a result, defaults to the result's camera. |
-| `method` | `"pyramid"` (default), `"tetra"` or `"geometric-voting"` (`"py"`, `"gv"` also work). A database suited to the camera is built on first use and cached. |
-| `star_id` | A `StarIdConfig`, instead of `method` (passing both is an error). Its `database`, if set, is used as is. |
-| `centroid`, `attitude` | `CentroidConfig`, `AttitudeConfig` overrides. Default: each stage's defaults. |
-| `check` | Run the check against the sky. `False` leaves `passed_check` as `None`. |
+| `image` | A `Shot`, `Solution`, or [PipelineResult](#results) whose PNG still exists, or a PNG path or [pixel data](#images). |
+| `camera` | Required for a path or pixel data. When you pass a result, its camera is used unless you give another. |
+| `method` | `"pyramid"` (default), `"tetra"`, or `"geometric-voting"`. `"py"` and `"gv"` are short names for Pyramid and geometric voting. The API builds the [star pattern database](#databaseconfig) as needed and saves it for reuse. |
+| `centroid`, `star_id`, `attitude` | Optional [stage configs](#stage-configs) for finding spots, matching stars, and estimating orientation. Use a `StarIdConfig` in place of `method`. An explicit database in that config is used as supplied. |
+| `check` | With `True`, check that bright catalog stars predicted by the attitude appear near detected spots. With `False`, skip the check. |
+
+The returned `Solution` exposes these fields.
+
+| Field | Meaning |
+|---|---|
+| `attitude`, `found` | The estimated `Attitude` or `None`. `found` is true when an attitude was returned. |
+| `passed_check`, `check` | The check looks for up to five of the brightest predicted stars away from the edges. It passes if at least three have distinct detections within four pixels. `passed_check` is `False` if there is no attitude and `None` if there is an attitude but the check was skipped. `check` holds the [AttitudeCheck details](#checking-an-attitude) when available. |
+| `stars` | Detected positions identified as catalog stars, as [Centroid](#results) objects. |
+| `error_deg`, `correct` | Smallest rotation from the estimate to the known attitude, in degrees. `correct` is true for errors at most 1 degree. Both are `None` if the error cannot be calculated. |
+| `wrong_ids` | Number of wrong star IDs, or `None` if they were not scored. When solving a result with known truth, a match is correct if the same catalog ID is within 2 pixels of the detected position. Passing only a PNG path drops the known answer. |
+| `result` | The [PipelineResult](#results) with the detailed outputs. |
+
+Treat an attitude that fails the check as no answer. The [known issue](#known-issue-confident-wrong-answers)
+shows how the check performed on simulated images.
+
+#### Evaluate
 
 ```python
 evaluate(camera=None, *, methods="pyramid", images=20, vary=None, generation=None,
          first_seed=1, workers=None, runner=None, **options) -> Evaluation
 ```
 
-Renders and solves `images` images for each method and each combination of `vary` values, one row
-each. LOST renders and scores each image in one run.
+`evaluate()` simulates and solves `images` images for each method and each combination of the
+settings in `vary`. For example, `tasks.evaluate(images=10, vary={"read_noise_stddev": [0.05, 0.15]})`
+tries two noise levels with Pyramid. `images` must be a positive integer. `methods` accepts one name or an iterable
+of names from [solve](#solve). Each image is scored against its known attitude and checked against
+the predicted sky.
 
 | Parameter | Meaning |
 |---|---|
-| `methods` | One method name or a list of them. |
-| `vary` | `GenerationConfig` field to the values to try, for example `{"read_noise_stddev": [0, 0.1]}`. |
-| `generation`, `options` | The base settings: `generation` (default: random attitudes and `exposure=1.0`), then `options` on top. At LOST's default exposure of 0.2, most random fields are too dim to solve. |
-| `first_seed` | Image `i` of every row uses seed `first_seed + i`, replacing any `generation.seed`, so all rows see the same skies. `seed`, `time_based_seed` and `centroids_only` cannot be set, here or through `extra_options`. |
-| `workers` | LOST processes at once. Default: one per CPU. |
+| `generation`, `options` | Base [simulation settings](#generationconfig). By default the attitude is random for each image and `exposure=1.0`. Exposure is how long light is collected, in simulation time units. The longer exposure makes more stars visible than the usual 0.2 default. Named options override the base settings. |
+| `vary` | A dictionary from generation field names to sequences of values, such as `{"read_noise_stddev": [0.05, 0.15]}`. Each combination overrides the base settings. |
+| `first_seed` | Starting seed for every row. Image `i`, counting from 0, uses `first_seed + i` so the same seed is used across rows. Any seed in the base config is replaced. Use `first_seed` instead of a `seed` option or a `vary` entry for `seed`. Keep `time_based_seed` and `centroids_only` false. The seed, clock seed, and centroids-only flags are also disallowed in [`extra_options`](#generationconfig), the pass-through command-line settings. |
+| `workers` | Number of LOST processes that can run at once. `None` uses one per CPU. |
 
-`Shot`: `path` (the PNG, in the runner's temporary folder), `save(path)` (copy it somewhere
-permanent), `truth` (true `Attitude`), `stars` (each catalog star's position and ID), `camera`,
-`load_image()`, `solve(method=None, **options)` (forwards to `solve`, with the runner that made the
-shot), `runner`, and `result`.
+Print the returned `Evaluation` for a table. `evaluation.rows` holds one `EvaluationRow` for each
+method and settings combination. Each row has `method`, `settings` (the varied values), and
+`solutions` (one `Solution` or [LostError](#errors) per image, in seed order). `row.record()`
+returns the settings and counts as one dictionary. `evaluation.records()` returns a list of those
+dictionaries.
 
-`Solution`:
-
-| Field | Meaning |
+| Row field | Meaning |
 |---|---|
-| `attitude` | The `Attitude` found, or `None`. |
-| `found` | Whether an attitude was found. |
-| `passed_check` | Whether the attitude passed the check: at least 3 of the 5 brightest catalog stars it puts in view were detected, each by a different centroid within 4 px. `False` when nothing was found; `None` when something was found but `check=False`. See the [known issue](#known-issue-confident-wrong-answers) for how well it works. |
-| `check` | The `AttitudeCheck` (below). |
-| `stars` | The identified stars, with catalog IDs. |
-| `error_deg`, `correct`, `wrong_ids` | With a truth only: degrees from the truth, whether that is within 1 degree, and how many identified stars got the wrong catalog ID (scored as LOST's `--compare-star-ids` does). Otherwise `None`. |
-| `result` | The pipeline `PipelineResult`. |
+| `images` | Number of attempts in this row. |
+| `correct`, `wrong` | Answers within 1 degree of the known attitude, and answers farther away. |
+| `no_answer`, `unscored`, `failed` | Runs with no attitude, found attitudes that could not be scored, and attempts recorded as errors. |
+| `wrong_passed_check`, `correct_failed_check` | Wrong answers that passed the sky check, and correct answers it rejected. |
+| `mean_correct_error_deg` | Mean error in degrees over correct answers, or `None` if there are no correct answers. |
 
-`Evaluation`: `print()` it for a table, `records()` for a list of dicts (`pd.DataFrame(ev.records())`),
-or `rows` for the `EvaluationRow`s. A row has `method`, `settings`, the counts `images`, `correct`,
-`wrong`, `no_answer`, `failed` (LOST itself failed), `wrong_passed_check`, `correct_failed_check`,
-`unscored` (found, but no truth or a broken attitude to score), `mean_correct_error_deg` (mean
-over correct answers only, `None` if there are none), `record()`, and
-`solutions`: one `Solution` per image in seed order, or the `LostError` for an image where LOST
-failed.
+### Pipeline layer
 
-### Pipeline layer (`lost_api.pipeline`, or `lost_api`)
+Use `from lost_api import pipeline`, or import the runner and config classes directly with
+`from lost_api import LostRunner, GenerationConfig`. A *config* is an object that holds settings
+for one part of the run. Create one with named arguments, such as `GenerationConfig(seed=7)`.
+Omitted fields use the defaults below. The constructors check settings and raise
+[LostConfigError](#errors) for invalid values. Use `dataclasses.replace(config, seed=8)` to make
+a new generation config with a different seed.
 
-All config objects are immutable and check their values when created, raising `LostConfigError` for
-bad values. Use `dataclasses.replace(config, field=value)` to make variants.
+#### LostRunner
 
-### LostRunner
+A `LostRunner` starts `lost`, manages its files and database cache, and returns parsed results.
 
 ```python
 LostRunner(binary=None, *, repo_root=None, catalog_path=None, auto_build=True, work_dir=None,
@@ -419,173 +450,200 @@ LostRunner(binary=None, *, repo_root=None, catalog_path=None, auto_build=True, w
 
 | Parameter | Meaning |
 |---|---|
-| `binary` | Path to `lost`. Default: `$LOST_BINARY`, else the copy bundled in the wheel, else `./lost` in this repo, else `lost` on `PATH`. |
-| `repo_root` | LOST checkout to build in. Default: `$LOST_REPO_ROOT`, else this repo. |
-| `catalog_path` | Star catalog. Default: `$LOST_BSC_PATH`, else the one next to the `lost` in use (bundled or in the repo). |
-| `auto_build` | Run `make release` if `./lost` is missing. |
-| `work_dir` | Where results without an `output_dir` go. Default: a temporary folder. |
-| `cache_dir` | Where built databases are cached. Default: `%LOCALAPPDATA%\lost_api\cache` on Windows, else `$XDG_CACHE_HOME/lost_api` or `~/.cache/lost_api`. |
-| `timeout` | Seconds before a LOST run is stopped. Default: no limit. |
-| `default_database` | `DatabaseConfig` used when `StarIdConfig(database=None)`. |
+| `binary` | A path to the LOST program or a `LostBinary` object. A `LostBinary` represents the program and its catalog. Without an explicit path, lookup tries `LOST_BINARY`, a bundled copy if no checkout was explicitly selected, the checkout's executable, then `lost` on `PATH`. |
+| `repo_root` | LOST source checkout to use. Defaults to `LOST_REPO_ROOT` or the checkout containing the Python package, if found. |
+| `catalog_path` | Path to the catalog file. Lookup uses this path or `LOST_BSC_PATH` if set. Otherwise it looks for `bright-star-catalog.tsv` in the bundled or source location and beside the executable. |
+| `auto_build` | Allow `make release` when a selected checkout lacks the executable. An existing `LostBinary` supplies its own program, catalog, and build settings. |
+| `work_dir` | Parent folder for runs without an `output_dir`. If omitted, the runner creates a temporary folder as needed. |
+| `cache_dir` | Parent folder for saved databases. Defaults to `%LOCALAPPDATA%\lost_api\cache` on Windows when `LOCALAPPDATA` is set, otherwise `$XDG_CACHE_HOME/lost_api` or `~/.cache/lost_api`. |
+| `timeout` | Time limit per LOST process, in seconds. `None` gives no limit. |
+| `default_database` | A [DatabaseConfig](#databaseconfig) used by `database()` and by star ID when no database is supplied. Defaults to `DatabaseConfig()`. |
 
-Use it as `with LostRunner() as lost:`. Leaving the block calls `lost.close()`, which deletes the
-temporary `work_dir`. Folders you passed as `output_dir` are kept.
+Use `with LostRunner() as runner:`. Leaving the block calls `runner.close()`, which removes the
+temporary work folder the runner owns. A `work_dir` or `output_dir` you supply stays on disk.
 
-Every method below except `database`, `build_database` and `check_attitude` also takes:
+#### Runner methods
 
-| Parameter | Meaning |
+Optional keywords below include `output_dir` (default: fresh folder under `work_dir`) for image
+runs, `plots=False` for single-image and many-image runs to save annotated PNGs, and `timeout=None`
+to inherit the runner's time limit. `database()` and `build_database()` also accept `timeout`.
+Use a dedicated output folder for each run. The runner clears recognized output names before
+writing new results there.
+
+| Method | What it does and returns |
 |---|---|
-| `output_dir` | Folder for this run's files. Default: a new folder inside `work_dir`. |
-| `plots` | Also save annotated PNGs (listed in `result.plots`). Not available for batches. |
-| `timeout` | Overrides the runner's timeout for this call. |
+| `generate(generation=None, camera=None)` | Simulates one image with the supplied [GenerationConfig](#generationconfig) and [Camera](#camera), or their defaults. Returns a [PipelineResult](#results) with the known answer. |
+| `run_generated(generation=None, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None)` | Simulates an image, runs the chosen stages, and scores their outputs. `comparison` defaults to [`ComparisonConfig()`](#stage-configs). Returns a `PipelineResult`. |
+| `run_image(image, camera=None, *, centroid=None, star_id=None, attitude=None)` | Runs the chosen stages on a PNG or [pixels](#images). Also accepts a `Shot`, `Solution`, or `PipelineResult` with an existing image. An omitted camera uses the result's camera if available, otherwise `Camera()`. Requires `centroid`. Returns a `PipelineResult`. |
+| `identify(image, camera=None, *, centroid=None, star_id=None, attitude=None)` | Calls `run_image()` with all three stages. Each omitted config uses its constructor defaults. |
+| `run_generated_many(generations, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None, max_workers=1, return_exceptions=False)` | Runs `run_generated()` for each `GenerationConfig` in the iterable. Returns a list of results in input order. `max_workers` controls concurrent runs, with `None` using one per CPU. With `return_exceptions=True`, a per-image `LostError` occupies that image's slot. If you give `output_dir`, each image gets a numbered folder inside it. |
+| `run_generated_batch(num_images, generation=None, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None)` | Uses a single LOST process for `num_images` simulations. `GenerationConfig(random_attitudes=True)` varies the attitude. Returns a [BatchResult](#results) containing summary values. |
+| `database(config=None)` | Builds or reuses a database for the given `DatabaseConfig` or the runner default. Returns a [DatabaseResult](#results). |
+| `build_database(config=None, output_path=None)` | Builds a database at the given path. An omitted path uses `database()`. Returns a `DatabaseResult`. |
+| `check_attitude(result, *, brightest=5, radius_px=4.0, min_seen=3)` | Checks a `PipelineResult` against the runner's catalog in Python. Returns an [AttitudeCheck](#checking-an-attitude) or `None` if there is no attitude. |
 
-#### Methods
+#### Choosing stages
 
-| Method | What it does | Returns |
-|---|---|---|
-| `generate(generation=None, camera=None)` | Renders one image and reports its truth. | `PipelineResult` |
-| `run_generated(generation=None, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None)` | Renders one image and runs the stages you pass, scored against the truth. | `PipelineResult` |
-| `run_image(image, camera=None, *, centroid=None, star_id=None, attitude=None)` | Runs the stages you pass on a real image. `centroid` is required. | `PipelineResult` |
-| `identify(image, camera=None, *, centroid=None, star_id=None, attitude=None)` | `run_image` with all three stages. Stages you leave out use their default config. | `PipelineResult` |
-| `run_generated_many(generations, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None, max_workers=1, return_exceptions=False)` | `run_generated` for each config in the list. `max_workers` runs that many at once (`None` means one per CPU). With `return_exceptions=True` a failed image gives its error in the list instead of stopping. Each image gets its own subfolder of `output_dir`. | list of `PipelineResult` |
-| `run_generated_batch(num_images, generation=None, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None)` | Renders `num_images` images in one LOST run. Faster, but only summary scores come back. Set `random_attitudes=True` to vary the attitude. | `BatchResult` |
-| `database(config=None)` | Builds a star-ID database, or reuses the cached one. | `DatabaseResult` |
-| `build_database(config=None, output_path=None)` | Builds a database at `output_path` (or cached, if no path). | `DatabaseResult` |
-| `check_attitude(result, *, brightest=5, radius_px=4.0, min_seen=3)` | Checks `result.attitude` against the sky, using this runner's catalog. Runs no LOST command. `None` if there is no attitude. | `AttitudeCheck` or `None` |
+Pass `centroid=CentroidConfig()` to find spots, `star_id=StarIdConfig()` to match them to
+catalog stars, and `attitude=AttitudeConfig()` to estimate orientation. See [Stage configs](#stage-configs)
+for options. In `run_image()` and the generated runs, `None` skips that stage. For a PNG input, star
+ID requires centroid detection and attitude estimation requires both earlier stages. For a
+simulated input, star ID can use the generated positions directly if you omit `centroid`.
+You can skip both stages to estimate attitude from the simulator's star identities. Set
+`GenerationConfig(centroids_only=True)` for a generated run with positions and no pixels.
+That setting requires skipping the centroid detection stage.
 
-`image` can be a PNG path, a `GrayImage`, a 2-D `uint8` numpy array, or a result that carries an
-image (`PipelineResult`, `Shot`, `Solution`). With a result and no `camera`, the result's camera is
-used.
+#### GenerationConfig
 
-`check_attitude(result, catalog_path, *, brightest=5, radius_px=4.0, min_seen=3)` is the same check
-as a function, for a catalog of your choice. It takes the `brightest` catalog stars the attitude
-puts inside the image (at least 3 px from the edge), brightest first, and matches each to the
-nearest unused detected centroid within `radius_px`. Detected centroids are `actual_centroids`, or
-the generated `input_centroids` when the run had no centroid stage. It returns an `AttitudeCheck`:
-`passed` (at least `min_seen` matched), `seen`, `min_seen`, `radius_px`, and `predicted`, the stars
-it looked for, each with `catalog_id`, `magnitude`, `x`, `y` and `seen`.
-
-Stages left as `None` are skipped. On generated images you can start partway through:
-
-- `star_id` without `centroid` identifies the generated centroids directly. With
-  `GenerationConfig(centroids_only=True)` no pixels are rendered, which is the fast way to test star
-  identification alone.
-- `attitude` without `star_id` or `centroid` uses the true star identities.
-
-### Camera
-
-Set either `fov_deg`, or both `focal_length_mm` and `pixel_size_um`. With nothing set, the field of
-view is 20 degrees.
-
-| Field | Meaning |
-|---|---|
-| `fov_deg` | Horizontal field of view, in degrees. |
-| `focal_length_mm` | Lens focal length, in mm. |
-| `pixel_size_um` | Pixel side length, in micrometers. |
-
-Shortcuts: `Camera.from_fov(20)` and `Camera.from_optics(focal_length_mm, pixel_size_um)`.
-
-### GenerationConfig
-
-Settings for generated images. Defaults are LOST's defaults. Magnitudes are astronomical: smaller is
-brighter.
+Create with `from lost_api import GenerationConfig` and, for example,
+`GenerationConfig(x_resolution=512, y_resolution=512, exposure=1.0, seed=7)`.
+The [simulation flags](COMMANDS.md#generationconfig) map to the LOST generator.
+Exposure and readout share the same simulation time unit as the light rate and motion settings.
+For the simulation model, see [LOST's image generator](https://github.com/UWCubeSat/lost/blob/master/src/io.cpp).
 
 | Field | Default | Meaning |
 |---|---|---|
-| `x_resolution`, `y_resolution` | 1024, 1024 | Image size in pixels. |
-| `ra_deg`, `de_deg`, `roll_deg` | 88, 7, 0 | Camera attitude: right ascension, declination, roll. |
-| `random_attitudes` | False | Use a random attitude (chosen from `seed`) instead. |
-| `seed` | 394859 | Random seed for noise and random attitudes. Seeds 0 and 1 give the same image. |
-| `time_based_seed` | False | Use the clock as the seed. |
-| `zero_mag_photons` | 20000 | Photons per time unit from a magnitude 0 star. Raise it for brighter stars. |
-| `saturation_photons` | 150 | Photons at which a pixel is fully white. |
-| `exposure` | 0.2 | Exposure time. Affects brightness and motion blur. |
-| `spread_stddev` | 1.0 | Star blur radius (Gaussian standard deviation, pixels). |
-| `oversampling` | 4 | Samples per pixel (antialiasing). Must be a perfect square. |
-| `shot_noise` | True | Simulate photon shot noise. |
-| `dark_current` | 0.1 | Dark current brightness, 0 (none) to 1 (white). |
-| `read_noise_stddev` | 0.05 | Read noise, as a fraction of full brightness. |
-| `blur_ra_deg`, `blur_de_deg`, `blur_roll_deg` | 0, 0, 0 | Motion blur direction. |
-| `readout_time` | 0 | Rolling shutter readout time. 0 turns it off. |
-| `false_stars` | 0 | Number of fake stars placed randomly on the sky. |
-| `false_min_mag`, `false_max_mag` | 8.0, 1.0 | Dimmest and brightest fake star magnitude. |
-| `cutoff_mag` | 6.0 | Magnitude with a 50% chance of being included in the input centroids. 100 includes all. |
-| `perturb_centroids_stddev` | 0 | Random error added to the input centroids, in pixels. |
-| `centroids_only` | False | Produce centroids but no image. |
-| `interesting_threshold` | None (0.05) | Photon level below which a star's faint edge is not drawn. Lower is more accurate for very bright stars, but slower. |
-| `extra_options` | {} | Extra `lost` flags passed through as-is, for LOST forks, e.g. `{"generate-obstruct": 2}`. |
+| `x_resolution`, `y_resolution` | `1024`, `1024` | Width and height in pixels. |
+| `ra_deg`, `de_deg`, `roll_deg` | `88`, `7`, `0` | Right ascension, declination, and roll in degrees. Declination is between -90 and 90. |
+| `random_attitudes` | `False` | Choose an attitude from the random generator for each image, ignoring the fixed angles. |
+| `seed` | `394859` | Integer that starts the random generator for noise and random attitudes. Use the same settings and build to reproduce a run. LOST's random engine treats seeds 0 and 1 alike. |
+| `time_based_seed` | `False` | Use the clock to choose a seed. |
+| `exposure` | `0.2` | How long each pixel collects light, in simulation time units. It affects brightness and motion blur. |
+| `zero_mag_photons` | `20000.0` | Signal from a magnitude-zero star in photoelectrons per time unit. A photoelectron represents light detected by the sensor. Increase this or exposure to make more stars detectable. |
+| `saturation_photons` | `150.0` | Photoelectrons per pixel needed for full brightness before noise. |
+| `spread_stddev` | `1.0` | Width of a star's simulated light spread, as the standard deviation of a bell-shaped profile in pixels. |
+| `oversampling` | `4` | Number of sample points per pixel used to approximate its brightness. Use a perfect square such as 1, 4, or 9. |
+| `shot_noise` | `True` | Simulate random variation in the number of light particles a pixel receives. |
+| `dark_current` | `0.1` | Background signal from the sensor even without light, as a fraction of full brightness. LOST uses a scale from 0 to 1. |
+| `read_noise_stddev` | `0.05` | Standard deviation of random sensor readout noise. A value of 1.0 represents one full black-to-white brightness range. |
+| `blur_ra_deg`, `blur_de_deg`, `blur_roll_deg` | `0`, `0`, `0` | Angles in degrees describing the relative camera rotation over one simulation time unit. Camera motion spreads the spots during exposure. |
+| `readout_time` | `0` | Time over which the row exposures are staggered, in the same units as `exposure`. Zero disables this rolling-shutter effect. |
+| `false_stars` | `0` | Number of artificial stars added at random positions over the whole sky. |
+| `false_min_mag`, `false_max_mag` | `8.0`, `1.0` | Magnitudes of the dimmest and brightest artificial stars, respectively. The brightest limit must be numerically less than or equal to the dimmest limit. |
+| `cutoff_mag` | `6.0` | Magnitude at which a catalog star has a 50% chance of being included in the generated input positions. Values of 100 or more disable this brightness selection. |
+| `perturb_centroids_stddev` | `0.0` | Standard deviation, in pixels, of random shifts to generated input positions. |
+| `centroids_only` | `False` | With `True`, compute star positions and skip image rendering. |
+| `interesting_threshold` | `None` (LOST uses `0.05`) | Light threshold, in photons, used to stop drawing a star's dim outer edge. Setting it requires the LOST build with `--generate-interesting-threshold`. |
+| `extra_options` | `{}` | Dictionary of extra command-line option names and values. For example, `{"generate-obstruct": 2}` sends `--generate-obstruct 2` to a custom LOST build that supports it. See [flag formatting](COMMANDS.md#config-fields-and-their-flags). |
 
-At the default brightness only the brightest few stars are detectable in most random fields. Raise
-`zero_mag_photons` or `exposure` for more.
+#### Stage configs
 
-### Stage configs
+Construct each class with named settings and pass it to the corresponding stage, for example
+`centroid=CentroidConfig(brightest_only=10)`. All four classes can be imported from `lost_api`.
+A default of `None` for an optional setting leaves that option to LOST.
 
-| Class | Field | Default | Meaning |
-|---|---|---|---|
-| `CentroidConfig` | `algorithm` | `"cog"` | `"cog"` (center of gravity), `"iwcog"` (iterative weighted), `"dummy"` (random, for testing). |
-| | `magnitude_filter` | None | Drop centroids whose LOST brightness value (higher is brighter) is below this. |
-| | `brightest_only` | None | Keep only this many of the brightest centroids. |
-| | `dummy_stars` | None (5) | Number of centroids the `dummy` algorithm makes. |
-| `StarIdConfig` | `algorithm` | `"py"` | `"py"` (pyramid), `"tetra"` (Tetra), `"gv"` (geometric voting), `"dummy"`. |
-| | `database` | None | A `.dat` path, a `DatabaseConfig`, or `None` for the runner's default. Configs are built once and cached. |
-| | `angular_tolerance_deg` | 0.04 | Expected centroid error, in degrees. |
-| | `false_stars_estimate` | 500 | Expected number of false stars. |
-| | `max_mismatch_probability` | 0.001 | Highest allowed chance of a wrong identification. |
-| | `tetra_pairing` | None (`"triad"`) | Tetra only: `"triad"` or `"centroid-radius"`. |
-| | `tetra_pattern_search_range` | None (0.001) | Tetra only: how far around a pattern's key to search. |
-| | `tetra_pattern_match_tolerance` | None (0.001) | Tetra only: how closely a pattern must match. |
-| `AttitudeConfig` | `algorithm` | `"dqm"` | `"dqm"` (Davenport Q), `"triad"`, `"quest"`. |
-| `ComparisonConfig` | `centroid_threshold_px` | 2.0 | A found centroid this close to a true one counts as correct. |
-| | `attitude_threshold_deg` | 1.0 | An attitude this close to the truth counts as correct. |
-
-### DatabaseConfig
-
-The star identification database. It has a kvector section (used by `"py"` and `"gv"`), a Tetra
-section (used by `"tetra"`), or both. Defaults follow LOST's README: kvector only.
+**`CentroidConfig`** chooses how to find spots in an image and which detections to keep.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `max_stars` | 5000 | Keep this many of the brightest catalog stars. |
-| `min_mag` | None | Drop stars dimmer than this magnitude. None keeps all. |
-| `min_separation_deg` | 0.08 | Drop stars closer than this to another star. |
-| `kvector` | True | Include the kvector section. |
-| `kvector_min_distance_deg` | 0.2 | Smallest star pair distance stored. |
-| `kvector_max_distance_deg` | 15.0 | Largest star pair distance stored. Keep it near your field of view. |
-| `kvector_distance_bins` | 10000 | Number of distance bins. |
-| `tetra` | False | Include the Tetra section (adds about 30 MB and a few seconds to build). |
-| `tetra_max_fov_deg` | 12.0 | Widest field of view Tetra patterns cover. Must be at least your camera's. |
-| `tetra_edge_ratio_bins` | 50 | Number of bins for pattern edge ratios. |
-| `tetra_pattern_stars_per_fov` | 10 | Stars per field of view used to build patterns. |
-| `swap_integer_endianness`, `swap_decimal_endianness` | False | Write the database for a machine with the other byte order. |
+| `algorithm` | `"cog"` | `"cog"` (center of gravity) uses a brightness-weighted center. `"iwcog"` repeatedly refines a weighted center. `"dummy"` makes random positions for testing. |
+| `dummy_stars` | `None` (LOST uses `5`) | Number of random positions to make with `"dummy"`. |
+| `magnitude_filter` | `None` | Drop detections whose LOST score is below this value. LOST scores a detection by the number of pixels in its spot, which grows with brightness. |
+| `brightest_only` | `None` | Keep at most this many of the brightest detections. |
 
-`database_problem(config, algorithm, camera, resolution)` (in `lost_api.pipeline`) returns why a
-database cannot cover what a camera sees with that star-ID algorithm, or `None`. It checks that the
-algorithm's section exists. For kvector, it checks that `kvector_min_distance_deg` is under the
-diagonal field of view and `kvector_max_distance_deg` is at least half the widest side's. For Tetra,
-it checks that `tetra_max_fov_deg` is at least the widest side's field of view. The runner warns
-(`LostWarning`) when this finds a problem.
+**`StarIdConfig`** chooses how to match detections to catalog stars. Pyramid compares angular
+distances in small groups. Geometric voting counts support from compatible star pairs. Tetra
+matches groups of four stars using the ratios of the distances between them. With
+`algorithm="tetra"`, use a database with a Tetra section, as shown in [DatabaseConfig](#databaseconfig).
 
-`DatabaseConfig.for_camera(camera, resolution, algorithm="py")`, with `resolution` as
-`(width, height)` in pixels, returns a database suited to the camera. For `"py"` and `"gv"` it is
-the default, unless `database_problem` finds a problem; then `kvector_max_distance_deg` becomes the
-diagonal field of view, rounded up. For `"tetra"` it is `DatabaseConfig(max_stars=10000,
-kvector=False, tetra=True)` with `tetra_max_fov_deg` at 1.25 times the widest side's field of view,
-rounded up and kept between 12 and 180. The tasks layer uses it for every solve.
+| Field | Default | Meaning |
+|---|---|---|
+| `algorithm` | `"py"` | `"py"` selects Pyramid, `"gv"` geometric voting, `"tetra"` Tetra, and `"dummy"` random identifications for testing. |
+| `database` | `None` | Path to a database file, a `DatabaseConfig` to build and reuse, or `None` for the runner default. |
+| `angular_tolerance_deg` | `0.04` | Allowed angular error from centroid measurements, in degrees, for methods that use this setting. |
+| `false_stars_estimate` | `500` | Pyramid's estimate of how many false stars, meaning spots without a catalog match, are present over the whole sky. |
+| `max_mismatch_probability` | `0.001` | Maximum estimated probability of a wrong match for methods that use this setting. A value of `0.001` is 0.1%. |
+| `tetra_pairing` | `None` (LOST uses `"triad"`) | How to pair the four observed stars with the four catalog stars after matching a pattern. `"triad"` tries every pairing and chooses the one that fits the estimated attitude best. `"centroid-radius"` pairs them by distance from the center of the pattern. |
+| `tetra_pattern_search_range` | `None` (LOST uses `0.001`) | How far from the observed distance ratios Tetra searches for candidate patterns. The ratios have no units. |
+| `tetra_pattern_match_tolerance` | `None` (LOST uses `0.001`) | Largest allowed difference between measured and catalog distance ratios when Tetra checks a candidate. |
 
-Tetra works best with the full catalog and bright images. LOST's own test uses
-`DatabaseConfig(max_stars=10000, kvector=False, tetra=True, tetra_max_fov_deg=25)`,
-`GenerationConfig(exposure=1.0)` and `CentroidConfig(magnitude_filter=3)`.
+**`AttitudeConfig`** chooses how to estimate the rotation that aligns identified stars with their
+catalog directions.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `algorithm` | `"dqm"` | `"dqm"` selects Davenport's Q method, `"triad"` selects TRIAD (uses two star directions), and `"quest"` selects the Quaternion Estimator. |
+
+**`ComparisonConfig`** sets the tolerances for scoring simulated runs. For example,
+`comparison=ComparisonConfig(attitude_threshold_deg=0.5)` counts answers within half a degree.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `centroid_threshold_px` | `2.0` | Match radius in pixels around a known spot position. It also sets which nearby catalog IDs are eligible when scoring star identification. |
+| `attitude_threshold_deg` | `1.0` | Maximum rotation error in degrees for an attitude to count as correct. |
+
+See [LOST's command-line option definitions](https://github.com/UWCubeSat/lost/blob/master/src/main.cpp)
+for the underlying options.
+
+#### DatabaseConfig
+
+Import `DatabaseConfig` from `lost_api`. Build a database from the catalog with
+`runner.database(DatabaseConfig(max_stars=4000))`, or give that config to
+`StarIdConfig(database=...)` so LOST builds it when needed. The runner caches the
+file using the settings, the program, and the catalog. A database has at least one of these
+lookup sections.
+
+- A *kvector* is an index of angular distances between pairs of catalog stars. Pyramid and
+  geometric voting use it to find pairs in a range of angles.
+- A *Tetra* section indexes four-star patterns by ratios of their side lengths. Tetra uses those
+  ratios to look up patterns with the same shape.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_stars` | `5000` | Maximum number of the brightest eligible catalog stars to keep. |
+| `min_mag` | `None` (LOST uses `100`) | Exclude catalog stars dimmer than this magnitude. |
+| `min_separation_deg` | `0.08` | Exclude stars this close to another catalog star, in degrees. |
+| `kvector` | `True` | Include the pair-distance index. |
+| `kvector_min_distance_deg`, `kvector_max_distance_deg` | `0.2`, `15.0` | Smallest and largest pair angles to index, in degrees. The minimum must be less than the maximum. |
+| `kvector_distance_bins` | `10000` | Number of intervals into which the angle range is divided. |
+| `tetra` | `False` | Include the four-star pattern index. |
+| `tetra_max_fov_deg` | `12.0` | Maximum angular separation allowed between stars in a Tetra pattern, in degrees. Use at least the FOV across the widest image side. |
+| `tetra_edge_ratio_bins` | `50` | Number of intervals into which the distance ratios are divided for pattern lookup. |
+| `tetra_pattern_stars_per_fov` | `10` | Limit on nearby stars when choosing Tetra pattern stars. The neighborhood radius is half `tetra_max_fov_deg`. |
+| `swap_integer_endianness`, `swap_decimal_endianness` | `False`, `False` | Reverse the byte order used to store whole numbers or floating-point numbers, respectively. These settings are for a machine that reads the bytes in the opposite order. |
+
+For example, `DatabaseConfig.for_camera(camera, (1024, 1024), algorithm="tetra")` returns a config
+for a 1024 by 1024 pixel image. It enables only Tetra, sets `max_stars=10000`, and sets the pattern
+angle limit to 1.25 times the wider of the horizontal and vertical fields of view. It rounds up
+to a whole degree and clamps the result to 12 through 180 degrees. For `"py"` (the default)
+and `"gv"` it uses the default kvector settings if they pass the coverage check. Otherwise it sets
+the maximum pair angle to the diagonal FOV rounded up (up to 180 degrees), and the minimum to the
+smaller of 0.2 degrees and half the diagonal FOV.
+
+`pipeline.database_problem(config, algorithm, camera, resolution)` takes a `DatabaseConfig`, a
+star ID code, a `Camera`, and a `(width, height)` in pixels. It returns an explanation or `None`
+if its checks pass. It checks for the required section. For kvector, the minimum pair angle must
+be smaller than the diagonal FOV and the maximum must be at least half the widest side's FOV.
+For Tetra, `tetra_max_fov_deg` must cover the widest side's FOV. When resolving a config, the runner
+rejects a missing required section and emits `LostWarning` for a coverage mismatch if the image
+size is known. When given a database file path, it checks that the file exists.
+
+#### Checking an attitude
+
+Use `runner.check_attitude(result)` with a [PipelineResult](#results), or import
+`check_attitude` from `lost_api` and pass `check_attitude(result, catalog_path)` to choose a
+catalog file. Either returns `None` if the result has no attitude. A result with an attitude
+needs a known image size.
+
+By default, the check takes up to `brightest=5` predicted stars that fall at least 3 pixels
+inside the image edge. It matches each, brightest first, to the nearest unused detected position
+within `radius_px=4.0` pixels. If the run used generated input positions in place of a centroid
+stage, it uses those positions. The result passes if at least `min_seen=3` stars match. You can
+pass these three settings by name.
+
+The returned `AttitudeCheck` has `passed`, `seen` (number matched), `min_seen`, `radius_px`, and
+`predicted` (a tuple of `PredictedStar` objects in brightness order). Each predicted star has
+`catalog_id`, `magnitude`, `x` and `y` in pixels, and `seen` indicating whether it matched.
 
 ### Known issue: confident wrong answers
 
-On noisy images, star identification sometimes reports stars as identified when every match is
-wrong, giving an attitude tens of degrees off. Upstream LOST behaves the same way, so the cause is in
-LOST, not this package. On generated images, `star_id_comparison.num_incorrect` and
-`Centroid.correctly_identified` show when it happens.
+On noisy images, LOST can report star matches even when every match is wrong. The estimated
+attitude can be tens of degrees off. For simulated images, look at
+`star_id_comparison.num_incorrect` and `Centroid.correctly_identified` in the [results](#results).
 
-`check_attitude` (and so `Solution.passed_check`) is a way to catch it on any image, real or
-generated. A correct attitude predicts where the brightest stars should be, and they are there. A
-wrong one predicts stars that are not. It is a heuristic, measured only on generated images:
+The [attitude check](#checking-an-attitude) compares the positions of the brightest predicted stars
+with the detections. Tasks expose the verdict as `Solution.passed_check`.
+It is a heuristic, measured only on generated images:
 `tasks.evaluate(images=100, methods=["pyramid", "tetra"], vary={"read_noise_stddev": [0.05, 0.1,
 0.15]})`, 600 images of 1024x1024 pixels with a 20 degree field of view, gave:
 
@@ -603,115 +661,139 @@ so check a sample of your own images where you can.
 
 ### Results
 
-`PipelineResult` (one image):
+A `PipelineResult` is returned by a runner's single-image methods. The object holds data parsed
+from LOST's files and the paths needed to load those files later.
 
-| Field | Meaning |
+| Field or method | Meaning |
 |---|---|
-| `attitude` | Estimated `Attitude`, or `None` if it was not found. |
-| `expected_attitude` | True `Attitude` (generated images). |
-| `attitude_error_deg` | Angle between the two, in degrees. |
-| `actual_centroids` | Centroids the pipeline found, as `Centroid` objects. |
-| `identified_stars` | The actual centroids that were matched to a catalog star. |
-| `input_centroids` | Generated centroids given to star ID (generated images). |
-| `expected_centroids` | Every catalog star in the frame (generated images). |
-| `centroid_comparison` | `num_correct`, `num_extra`, `mean_error_px`. |
-| `star_id_comparison` | `num_correct`, `num_incorrect`, `num_total`, `num_images_correct`, `num_images_incorrect`. |
-| `attitude_comparison` | `mean_error_deg`, `availability` (fraction correct), `error_rate` (fraction wrong). |
-| `timing` | Per stage (`"centroiding"`, `"starid"`, `"attitude"`, `"total"`): `average_ns`, `min_ns`, `max_ns`, `p95_ns`, `average_ms`. |
-| `image_path` | The generated PNG, or the input image. |
-| `plots` | Annotated PNGs by name, when `plots=True`. |
-| `output_dir` | Folder with LOST's raw output files. |
-| `metrics` | Every raw value LOST printed. |
-| `command_line` | The `lost` command that ran, quoted for a Linux or macOS shell. Paste it in a terminal to rerun. |
-| `args` | The command's arguments as a tuple, without the program. See the [raw layer](#raw-layer-lost_apiraw) to replay them. |
-| `camera` | The `Camera` used. `None` only for results built by hand. |
-| `generation` | The `GenerationConfig` used, for generated images; `None` otherwise. |
-| `stages` | The stage configs that ran, by name (`"centroid"`, `"star_id"`, `"attitude"`). Pass them on with `**result.stages`. |
-| `resolution` | Image size `(width, height)`: from `generation`, else read from the PNG, else `None`. |
-| `load_image()` | The image as a numpy array (or a `GrayImage` without numpy). |
-| `load_gray_image()` | The image as a `GrayImage`. |
+| `attitude`, `attitude_attempted` | Estimated `Attitude` or `None`, and whether the attitude stage ran. |
+| `expected_attitude`, `attitude_error_deg` | Known `Attitude` for generated runs and the smallest rotation error in degrees. The error is `None` when an attitude is missing or invalid. |
+| `expected_centroids` | Expected positions of all simulated stars in view, including artificial stars. |
+| `input_centroids` | Generated positions available to star ID when centroid detection is skipped. Generation can drop dim positions and add position error. |
+| `actual_centroids`, `identified_stars` | Positions reported by LOST, and the subset with a catalog ID assigned. If star ID used generated input positions, those are the positions it reports. |
+| `centroid_comparison`, `star_id_comparison`, `attitude_comparison`, `timing` | The scores and time measurements described below. |
+| `source`, `image_path`, `resolution` | `source` is `"generated"` or `"image"`. `image_path` is the input or generated PNG path, or `None` if there are no pixels. `resolution` is `(width, height)` in pixels from the generation settings or PNG, or `None` if unknown. |
+| `output_dir`, `plots` | Run folder and a dictionary from plot names to annotated PNG paths. |
+| `command`, `args`, `command_line` | The executable and its arguments, the arguments alone, and the command quoted for a Linux or macOS shell. |
+| `stdout`, `stderr`, `metrics` | Standard output, standard error, and the combined key-value data from the text output files. See [the file mapping](COMMANDS.md#output-files-and-result-fields). |
+| `camera`, `generation`, `stages` | The `Camera` used, the `GenerationConfig` for a generated run, and a dictionary of configs for stages that ran. Pass `**result.stages` to reuse those stage settings. |
+| `load_image()`, `load_gray_image()` | Read the PNG as a NumPy array if NumPy is installed or a `GrayImage` otherwise. `load_gray_image()` always returns a `GrayImage`. |
 
-`camera`, `generation` and `stages` are not part of `==`, so results compare as they did before.
+An `Attitude` holds `ra_deg`, `de_deg`, and `roll_deg`, plus a sky-to-camera quaternion with
+the scalar first, `(real, i, j, k)`. `attitude.angle_to(other)` returns the smallest rotation
+between two attitudes in degrees.
 
-`BatchResult` (from `run_generated_batch`) has `num_images`, `centroid_comparison`,
-`star_id_comparison`, `attitude_comparison`, `timing`, `metrics`, and the average centroid counts
-`mean_num_expected_centroids`, `mean_num_input_centroids`, `mean_num_actual_centroids`.
+A `Centroid` gives one position. `index` is its number in the output, and `x` and `y` are
+pixel coordinates from the upper-left corner. `catalog_id` is the assigned or known catalog ID,
+or `None` if there is no ID. `expected_catalog_ids` lists acceptable IDs for this position
+when available. `correctly_identified` checks whether the assigned ID is among them. It is `None`
+when the assigned ID or acceptable ID list is missing.
 
-`Centroid`: `x`, `y` (pixels from the top left), `catalog_id` (catalog star number, or `None`),
-`expected_catalog_ids` (correct matches, generated images), `correctly_identified`.
+| Result type | Fields |
+|---|---|
+| `CentroidComparison` | `num_correct` and `num_extra` are average counts of matched and extra positions per image. `mean_error_px` is the mean position error in pixels. |
+| `StarIdComparison` | `num_images_correct` counts images with at least one right ID and no wrong IDs. `num_images_incorrect` counts images with any wrong ID. Single-image results can also have `num_correct` (right matches), `num_incorrect` (wrong matches), and `num_total` (input positions close to a known catalog star). |
+| `AttitudeComparison` | `mean_error_deg` averages the rotation error of correct answers. `availability` and `error_rate` give the fractions of all images with correct and wrong attitudes, respectively. Correct means within the configured threshold. |
+| `TimingStats` | Each entry in `timing` is keyed by `"centroiding"`, `"starid"`, `"attitude"`, or `"total"`. It holds the mean, minimum, maximum and 95th percentile run times as `average_ns`, `min_ns`, `max_ns`, and `p95_ns` in nanoseconds. `average_ms` is the mean in milliseconds. |
 
-`Attitude`: `ra_deg`, `de_deg`, `roll_deg`, `quaternion` as `(real, i, j, k)`, and
-`angle_to(other)` in degrees.
+A `BatchResult` comes from `run_generated_batch()`. It has `num_images`, the comparison, timing,
+command and text fields above, and `mean_num_expected_centroids`, `mean_num_input_centroids`, and
+`mean_num_actual_centroids`. These last fields give the average counts per image when reported.
 
-`DatabaseResult`: `path`, `config`, `cached`, `size_bytes`.
+A `DatabaseResult` comes from `database()` or `build_database()`. It has `path`, the database file
+location, `config`, the settings used, and `cached`, which is true if an existing file was reused.
+`size_bytes` reads the file size in bytes. For a new build, `command` and `stderr` record the
+invocation and any standard error text.
 
 ### Images
 
-| Function | What it does |
+Give the solver a PNG path, a `GrayImage`, or pixel data. A two-dimensional NumPy `uint8` array
+stores brightness as integers from 0 to 255, with shape `(height, width)`. The image conversion
+also accepts nested rows of integers or a NumPy RGB or RGBA array with compatible values.
+
+Import `GrayImage`, `read_png`, and `write_png` from `lost_api`.
+
+| Constructor or function | Meaning |
 |---|---|
-| `read_png(path, lost_view=False)` | Reads a PNG as a `GrayImage`. `lost_view=True` gives exactly what LOST sees, which is about 1% darker because of LOST's gray conversion. |
-| `write_png(path, image)` | Saves a `GrayImage` or 2-D `uint8` array as a PNG. |
-| `GrayImage(width, height, pixels)` | An 8-bit grayscale image. `image[y, x]`, `.shape`, `.to_numpy()`, `GrayImage.from_array(array)`. |
+| `GrayImage(width, height, pixels)` | An 8-bit grayscale image. Give width and height in pixels and one byte per pixel, row by row. For example, `GrayImage(2, 1, bytes([0, 255]))` stores a black pixel followed by a white one. |
+| `GrayImage.from_array(array)` | Convert supported pixel data to a `GrayImage`. |
+| `read_png(path, *, lost_view=False)` | Read a PNG as a `GrayImage`. `lost_view=True` applies LOST's grayscale conversion even to gray pixels, which makes full-scale values about 1% darker. |
+| `write_png(path, image)` | Write supported pixel data or a `GrayImage` as a grayscale PNG and return its path. |
+
+Use `image[y, x]` to read a pixel by zero-based row and column. `image.shape` gives
+`(height, width)`. `image.to_numpy()` copies the pixels into a 2-D array and requires NumPy.
 
 ### Errors
 
-All errors are subclasses of `LostError`.
+Import these exceptions from `lost_api`. Catch `LostError` to handle errors reported by the
+library. It is the base class for the errors below.
 
-| Error | When |
+| Error | When it occurs |
 |---|---|
-| `LostConfigError` | A bad setting or stage combination. Raised before LOST runs. |
-| `LostBinaryNotFoundError` | `lost` or the star catalog was not found. |
-| `LostBuildError` | `make release` failed. |
-| `LostExecutionError` | LOST failed. Has `command`, `returncode`, `stdout`, `stderr`, `diagnostics`, and `crashed`. |
-| `LostUnsupportedOptionError` | The `lost` program does not have a flag you used. `.option` names it. |
-| `LostTimeoutError` | A run went past its timeout. |
+| `LostConfigError` | The API rejects settings, an input file, or a stage combination. |
+| `LostBinaryNotFoundError` | The LOST executable or catalog cannot be located. |
+| `LostBuildError` | The runner cannot build LOST with `make release`. `output` holds build output when available. |
+| `LostExecutionError` | LOST fails. `command` is the invocation, `returncode` is the exit status, and `stdout` and `stderr` are the captured text. `diagnostics` lists error lines and `crashed` flags exit codes associated with a crash. |
+| `LostUnsupportedOptionError` | LOST rejects an unknown option. `option` holds its name. |
+| `LostTimeoutError` | The process exceeds its time limit. |
 
-`LostWarning` is a warning (not an error) for a database that does not suit the camera's field of view.
+`LostWarning` is a warning the runner can emit when a database config does not cover the camera's view.
 
-### Raw layer (`lost_api.raw`)
+### Raw layer
 
-| Function | What it does | Returns |
-|---|---|---|
-| `run(args, *, cwd=None, timeout=None, lost=None)` | Runs `lost <args>`. `args` is a list (`["pipeline", "--fov", 20]`) or one string, split like a shell command. Relative output paths land in `cwd` (default: the current folder). `timeout` is in seconds (default: none). `lost` is a `LostBinary` (default: `binary()`). A failure raises `LostExecutionError`, as in the other layers. | `RawRun` |
-| `help(command="pipeline")` | LOST's own manual for `pipeline` or `database`. | `str` |
-| `read_output(path)` | Parses a `key value` file LOST wrote (`--print-*`, `--compare-*`). `{}` if the file does not exist. | `dict` |
-| `binary()` | The `LostBinary` this layer runs, found the same way `LostRunner` finds it. | `LostBinary` |
+Import with `from lost_api import raw`. Supply command-line arguments to `lost` and read the
+captured text. For example, this prints the manual for the pipeline command.
 
-`RawRun`: `stdout`, `stderr`, `command` (program and arguments), `args` (arguments only), `cwd`, and
-`command_line` (the command quoted for a Linux or macOS shell).
+```python
+from lost_api import raw
 
-To replay a pipeline result exactly, pass its folder and program too:
-`raw.run(result.args, cwd=result.output_dir, lost=runner.binary)`. Its output paths point into
-`result.output_dir`, so the replay overwrites those files, and the folder must still exist.
+run = raw.run(["pipeline", "--help"])
+print(run.stdout)
+```
+
+| Function | Meaning |
+|---|---|
+| `run(args, *, cwd=None, timeout=None, lost=None)` | Runs `lost` with a sequence of arguments or a string split using shell-style quoting. It also accepts a leading `lost` or `lost.exe` token. `cwd` is the working directory for relative paths and defaults to the current directory. `timeout` is in seconds and defaults to no limit. `lost` defaults to `raw.binary()`. Returns `RawRun`, or raises a [LOST error](#errors) on failure. |
+| `help(command="pipeline")` | Runs `lost pipeline --help` by default and returns its standard output as a string. Pass `"database"` for database help. |
+| `read_output(path)` | Reads an output text file with a key and a value on each line. Returns a dictionary with integer, float, or string values, or an empty dictionary if the file is absent. |
+| `binary()` | Returns the shared `LostBinary` used by raw calls. It finds the program and its catalog by the same rules as the [runner](#lostrunner). To choose a program yourself, import `LostBinary` from `lost_api` and supply `LostBinary(path, catalog_path=...)` to `raw.run(..., lost=...)`. |
+
+A `RawRun` contains `stdout`, `stderr`, `cwd`, `command` (executable and arguments), `args`
+(arguments alone), and `command_line` (quoted for a Linux or macOS shell).
+
+To replay a pipeline invocation, use
+`raw.run(result.args, cwd=result.output_dir, lost=runner.binary)` while the output folder and input
+still exist. The saved arguments point to the original output paths, so the replay overwrites
+files at those paths. [COMMANDS.md](COMMANDS.md) maps the Python calls to their LOST commands.
 
 ## Changes to LOST
 
-This repo is [LOST](https://github.com/UWCubeSat/lost) (the `upstream` remote, merged up to its
-November 19, 2026 master) plus the `python/` folder and a few small C++ changes the API relies on.
-Use the `lost` built here, not a stock LOST build.
+This repository builds on [upstream LOST](https://github.com/UWCubeSat/lost). Use the executable
+built from this repository or shipped with its wheel. The wrapper relies on these C++ changes.
 
-- Text outputs print full precision instead of 6 digits.
-- `--print-actual-centroids` writes each centroid's expected ID to its file instead of the terminal.
-- `--print-actual-centroids` also works when star ID runs on generated centroids.
-- New option `--generate-interesting-threshold` (in `src/main.cpp`).
-- Builds on Windows with MinGW: binary outputs are written in binary mode, and
-  `src/portability.hpp` supplies `rand_r`.
+- Text output uses full precision.
+- `--print-actual-centroids` writes expected IDs to its output file. It also works when star ID
+  uses simulated positions directly.
+- `--generate-interesting-threshold` lets the caller set the simulator's light threshold for drawing stars.
+- The Windows build uses MinGW. It writes binary outputs in binary mode and provides `rand_r`
+  in `src/portability.hpp`.
 
-To pull in newer upstream changes: `git fetch upstream`, `git merge upstream/master`, rebuild, and run
-the tests. The option drift test fails if upstream adds, renames or re-defaults an option the API
-does not map yet.
+To merge newer upstream code, run `git fetch upstream` and `git merge upstream/master`, rebuild, and
+run the tests. The option-mapping tests compare Python's flags and defaults with LOST's command help
+when the executable is available.
 
 ## Tests
+
+From the source checkout, with the environment active, run the tests against the installed
+package. Tests that need `lost` run when an executable is available.
 
 ```bash
 python -m unittest discover -s python/tests -t python/tests
 ```
 
-The tests use whichever `lost_api` is installed, so they also check an installed wheel.
-
 ## Building wheels
 
-From a source install, with the venv active:
+Start from a source install with the virtual environment active.
 
 ```bash
 python -m pip install build patchelf auditwheel cibuildwheel
@@ -719,19 +801,14 @@ python -m pip install build patchelf auditwheel cibuildwheel
 
 | Goal | Command | Output |
 |---|---|---|
-| Linux wheel (needs Docker) | `cibuildwheel --platform linux --output-dir wheelhouse` | `wheelhouse/*manylinux_2_28*.whl` |
-| Windows wheel (needs Docker, runs on Linux or WSL) | `bash packaging/build-windows-wheel.sh` | `wheelhouse/*win_amd64.whl` |
+| Linux wheel (requires Docker) | `cibuildwheel --platform linux --output-dir wheelhouse` | `wheelhouse/*manylinux_2_28*.whl` |
+| Windows wheel (requires Docker on Linux or WSL) | `bash packaging/build-windows-wheel.sh` | `wheelhouse/*win_amd64.whl` |
 | macOS wheel (on a Mac) | `bash packaging/macos-build-and-test.sh` | `wheelhouse/*macosx*.whl` and a test report |
-| Source package (compiles LOST when installed) | `python -m build --sdist` | `dist/*.tar.gz` |
-| All of the above | Run the "Build wheels" workflow from the GitHub Actions tab | downloadable artifacts |
+| Source package (builds LOST when installed) | `python -m build --sdist` | `dist/*.tar.gz` |
+| All builds on GitHub | Run the **Build wheels** workflow in the repository's Actions tab. | Downloadable build files |
 
-Each wheel contains a compiled `lost` and every library it needs, so the target machine needs no
-compiler or cairo. Send the `.whl` file to someone and they follow Option 1. To publish later,
-upload the same files with `twine upload`.
+To release, update `__version__` in `python/lost_api/__init__.py`, build the files above, and publish
+them with `gh release create vX.Y.Z wheelhouse/*.whl dist/*.tar.gz`. Update the version in the
+release link, wheel links, and install commands in [Option 1](#option-1-install-a-prebuilt-wheel).
 
-To make a release: bump `__version__` in `python/lost_api/__init__.py`, build the files above, run
-`gh release create vX.Y.Z wheelhouse/*.whl dist/*.tar.gz`, and update the version in the links and
-commands under Option 1.
-
-To have a Mac user build and test the macOS wheel, send them the source package (`dist/*.tar.gz`) and
-[packaging/MAC-TESTING.md](packaging/MAC-TESTING.md).
+For a Mac build and test, send the source package and [Mac build instructions](packaging/MAC-TESTING.md).
