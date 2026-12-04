@@ -3,7 +3,27 @@
 Each call runs one `lost` command (except `run_generated_many`, which runs one per image). Any
 result's `command_line` shows the exact command. `DIR` below is the run's output folder.
 
-## Functions
+## Tasks layer (`lost_api.tasks`)
+
+Task functions call pipeline-layer methods, so their commands are the ones listed further down.
+
+| Function | Pipeline calls |
+|---|---|
+| `simulate(camera, attitude, **options)` | `generate(GenerationConfig(**options), camera)` |
+| `solve(shot_or_generated_result)` | `run_generated(result.generation, camera, ...)` with all three stages. This renders the same image again (same seed) so LOST can score it. If the pixels differ, it uses `run_image` instead. |
+| `solve(png_or_array_or_other_result)` | `run_image(image, camera, ...)` with all three stages |
+| `evaluate(...)` | `run_generated_many(...)` once per method and setting |
+
+Both `solve` and `evaluate` use `DatabaseConfig.for_camera(...)` as the star-ID database, so
+`database(...)` runs on first use. The trust check (`check_attitude`) runs no LOST command: it reads
+`bright-star-catalog.tsv` and the result's centroids in Python.
+
+## Raw layer (`lost_api.raw`)
+
+`raw.run(args)` runs `lost ARGS` exactly as given, with `LOST_BSC_PATH` set to the catalog.
+`raw.help(command)` runs `lost COMMAND --help`.
+
+## Pipeline layer (`lost_api.pipeline`, or `lost_api`)
 
 ### `database(config)` / `build_database(config, path)`
 

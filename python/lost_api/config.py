@@ -489,6 +489,54 @@ class DatabaseConfig:
         payload = json.dumps({"args": self.to_args("-"), "salts": list(salts)}, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
 
+    @classmethod
+    def for_camera(cls, camera: Camera, resolution: tuple[int, int],
+                   algorithm: str = "py") -> "DatabaseConfig":
+        """A database suited to ``camera`` at ``resolution`` for star-ID ``algorithm``.
+
+        Pyramid and geometric voting get the default kvector database, widened when the camera
+        sees more than it covers. Tetra gets a Tetra-only database over 10000 stars whose
+        ``tetra_max_fov_deg`` is 1.25 times the camera's horizontal field of view (at least 12).
+        """
+        if DATABASE_SECTIONS.get(algorithm) == "tetra":
+            fov = camera.fov_x_deg(resolution[0])
+            return cls(max_stars=10000, kvector=False, tetra=True,
+                       tetra_max_fov_deg=float(max(12, math.ceil(fov * 1.25))))
+        config = cls()
+        if database_problem(config, algorithm, camera, resolution) is None:
+            return config
+        diagonal = camera.fov_diagonal_deg(*resolution)
+        return cls(kvector_min_distance_deg=min(0.2, diagonal / 2),
+                   kvector_max_distance_deg=float(min(180, math.ceil(diagonal))))
+
+
+#: The database section each star-identification algorithm reads.
+DATABASE_SECTIONS = {"py": "kvector", "gv": "kvector", "tetra": "tetra"}
+
+
+def database_problem(config: DatabaseConfig, algorithm: str, camera: Camera,
+                     resolution: tuple[int, int]) -> str | None:
+    """Why ``config`` cannot cover what ``camera`` sees for ``algorithm``, or ``None`` if it can."""
+    diagonal = camera.fov_diagonal_deg(*resolution)
+    width = camera.fov_x_deg(resolution[0])
+    section = DATABASE_SECTIONS.get(algorithm)
+    if section == "tetra":
+        if config.tetra_max_fov_deg >= width:
+            return None
+        return (f"tetra_max_fov_deg ({config.tetra_max_fov_deg}) is smaller than the camera's "
+                f"field of view ({width:.1f} deg), so Tetra may find no matching patterns")
+    if section != "kvector":
+        return None
+    if config.kvector_min_distance_deg >= diagonal:
+        return (f"kvector_min_distance_deg ({config.kvector_min_distance_deg}) is not smaller "
+                f"than the camera's diagonal field of view ({diagonal:.2f} deg), so no star pair "
+                f"in an image can be matched")
+    if config.kvector_max_distance_deg < width / 2:
+        return (f"kvector_max_distance_deg ({config.kvector_max_distance_deg}) is under half "
+                f"the camera's field of view ({width:.1f} deg), so most star pairs in an image "
+                f"cannot be matched; consider about {diagonal:.0f}")
+    return None
+
 
 def flag_fields() -> Iterator[tuple[type, str, str, Any]]:
     """Yield ``(config class, field name, LOST flag, Python default)`` for every mapped option."""

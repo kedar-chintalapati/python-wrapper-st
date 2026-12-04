@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Union
 
-from .config import DatabaseConfig
+from .config import Camera, DatabaseConfig, GenerationConfig
 
 if TYPE_CHECKING:
     from .images import GrayImage
@@ -154,6 +154,11 @@ class _RunResult:
 
         return " ".join(shlex.quote(part) for part in self.command)
 
+    @property
+    def args(self) -> tuple[str, ...]:
+        """The arguments LOST was run with, ready for ``lost_api.raw.run(result.args)``."""
+        return self.command[1:]
+
 
 @dataclass(frozen=True)
 class PipelineResult(_RunResult):
@@ -162,6 +167,10 @@ class PipelineResult(_RunResult):
     ``source`` is ``"generated"`` or ``"image"``. ``image_path`` is the generated raw image (when
     pixels were rendered) or the input PNG. ``plots`` maps names such as ``"input"``,
     ``"expected"`` and ``"output"`` to annotated PNGs when plots were requested.
+
+    A result also records what produced it: ``camera``, ``generation`` (for generated images)
+    and ``stages`` (the ``centroid``/``star_id``/``attitude`` configs that ran), so it can be
+    passed on to another call without repeating them.
     """
 
     source: str = "generated"
@@ -173,6 +182,20 @@ class PipelineResult(_RunResult):
     attitude: Attitude | None = None
     attitude_attempted: bool = False
     expected_attitude: Attitude | None = None
+    camera: Camera | None = None
+    generation: GenerationConfig | None = None
+    stages: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def resolution(self) -> tuple[int, int] | None:
+        """Image size ``(width, height)`` in pixels, when known."""
+        if self.generation is not None:
+            return (self.generation.x_resolution, self.generation.y_resolution)
+        if self.image_path is not None:
+            from .images import png_size
+
+            return png_size(self.image_path)
+        return None
 
     @property
     def identified_stars(self) -> tuple[Centroid, ...]:

@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from .binary import LostBinary
+from .checks import AttitudeCheck, check_attitude
 from .config import (
+    DATABASE_SECTIONS,
     AttitudeConfig,
     Camera,
     CentroidConfig,
@@ -23,6 +25,7 @@ from .config import (
     DatabaseSpec,
     GenerationConfig,
     StarIdConfig,
+    database_problem,
 )
 from .errors import LostConfigError, LostError
 from .images import GrayImage, as_gray_image, png_size, write_png
@@ -197,7 +200,7 @@ class LostRunner:
         spec = star_id.database
         if spec is None or isinstance(spec, DatabaseConfig):
             config = spec or self.default_database
-            section = _DATABASE_SECTION.get(star_id.algorithm)
+            section = DATABASE_SECTIONS.get(star_id.algorithm)
             if section and not getattr(config, section):
                 raise LostConfigError(
                     f"star_id algorithm {star_id.algorithm!r} needs a database with a {section} "
@@ -270,7 +273,8 @@ class LostRunner:
         args += self._stage_args(stages, camera, (generation.x_resolution, generation.y_resolution))
         args += (comparison or ComparisonConfig()).to_args()
         args += outputs.args
-        return self._run_single(args, outputs, "generated", image_path, stages, timeout)
+        return self._run_single(args, outputs, "generated", image_path, stages, timeout,
+                                camera, generation)
 
     def run_image(
         self,
@@ -286,10 +290,13 @@ class LostRunner:
     ) -> PipelineResult:
         """Run the requested stages on a real image.
 
-        ``image`` is a PNG path, a :class:`~lost_api.images.GrayImage`, or a 2-D uint8 array
-        (written to a temporary PNG for LOST). A real image needs at least the centroid stage.
+        ``image`` is a PNG path, a :class:`~lost_api.images.GrayImage`, a 2-D uint8 array
+        (written to a temporary PNG for LOST), or any result that carries an image, such as a
+        :class:`PipelineResult` from :meth:`generate` or a ``tasks.Shot``. Without ``camera``, a
+        result's own camera is used. A real image needs at least the centroid stage.
         """
-        camera = camera or Camera()
+        camera = camera_of(image, camera)
+        image = image_source(image)
         stages = _Stages(centroid, star_id, attitude)
         if not stages.any:
             raise LostConfigError("run_image needs at least one stage, e.g. centroid=CentroidConfig()")
@@ -305,7 +312,7 @@ class LostRunner:
         args = ["pipeline", "--png", str(image_path), *camera.to_args()]
         args += self._stage_args(stages, camera, png_size(image_path))
         args += outputs.args
-        return self._run_single(args, outputs, "image", image_path, stages, timeout)
+        return self._run_single(args, outputs, "image", image_path, stages, timeout, camera, None)
 
     def identify(
         self,
@@ -331,6 +338,15 @@ class LostRunner:
             attitude=attitude or AttitudeConfig(),
             output_dir=output_dir, plots=plots, timeout=timeout,
         )
+
+    def check_attitude(self, result: PipelineResult, *, brightest: int = 5,
+                       radius_px: float = 4.0, min_seen: int = 3) -> AttitudeCheck | None:
+        """Check ``result.attitude`` against the sky: see :func:`lost_api.checks.check_attitude`.
+
+        Returns ``None`` when the result has no attitude.
+        """
+        return check_attitude(result, self.binary.catalog_path, brightest=brightest,
+                              radius_px=radius_px, min_seen=min_seen)
 
     # -- many images ------------------------------------------------------------------------
 
@@ -501,8 +517,8 @@ class LostRunner:
             outputs.request("speed", "print-speed")
 
     def _run_single(self, args: list[str], outputs: _Outputs, source: str,
-                    image_path: Path | None, stages: _Stages,
-                    timeout: float | None) -> PipelineResult:
+                    image_path: Path | None, stages: _Stages, timeout: float | None,
+                    camera: Camera, generation: GenerationConfig | None) -> PipelineResult:
         _clear_outputs(outputs.directory, keep=image_path if source == "image" else None)
         completed = self.binary.run(args, cwd=outputs.directory, timeout=self._timeout(timeout))
         data = {name: read_key_values(path) for name, path in outputs.files.items()
@@ -529,6 +545,11 @@ class LostRunner:
             attitude=parse_attitude(data.get("attitude", {})),
             attitude_attempted=stages.attitude is not None,
             expected_attitude=parse_attitude(data.get("expected_attitude", {}), "expected_"),
+            camera=camera,
+            generation=generation,
+            stages={name: config for name, config in (("centroid", stages.centroid),
+                                                      ("star_id", stages.star_id),
+                                                      ("attitude", stages.attitude)) if config},
         )
 
 
@@ -550,35 +571,34 @@ def _check_stages(stages: _Stages, *, has_image: bool, has_input_centroids: bool
         )
 
 
-# The database section each star-identification algorithm reads.
-_DATABASE_SECTION = {"py": "kvector", "gv": "kvector", "tetra": "tetra"}
-
-
 def _warn_on_database_mismatch(config: DatabaseConfig, algorithm: str, camera: Camera,
                                resolution: tuple[int, int]) -> None:
     """Warn when the database section the algorithm uses cannot cover what the camera sees."""
-    diagonal = camera.fov_diagonal_deg(*resolution)
-    width = camera.fov_x_deg(resolution[0])
-    half_width = width / 2
-    section = _DATABASE_SECTION.get(algorithm)
-    if section == "tetra":
-        if config.tetra_max_fov_deg >= width:
-            return
-        problem = (f"tetra_max_fov_deg ({config.tetra_max_fov_deg}) is smaller than the camera's "
-                   f"field of view ({width:.1f} deg), so Tetra may find no matching patterns")
-    elif section != "kvector":
-        return
-    elif config.kvector_min_distance_deg >= diagonal:
-        problem = (f"kvector_min_distance_deg ({config.kvector_min_distance_deg}) is not smaller "
-                   f"than the camera's diagonal field of view ({diagonal:.2f} deg), so no star pair "
-                   f"in an image can be matched")
-    elif config.kvector_max_distance_deg < half_width:
-        problem = (f"kvector_max_distance_deg ({config.kvector_max_distance_deg}) is under half "
-                   f"the camera's field of view ({2 * half_width:.1f} deg), so most star pairs in "
-                   f"an image cannot be matched; consider about {diagonal:.0f}")
-    else:
-        return
-    warnings.warn(f"Database does not suit this camera: {problem}.", LostWarning, stacklevel=5)
+    problem = database_problem(config, algorithm, camera, resolution)
+    if problem is not None:
+        warnings.warn(f"Database does not suit this camera: {problem}. "
+                      f"DatabaseConfig.for_camera(...) picks a suitable one.",
+                      LostWarning, stacklevel=5)
+
+
+def image_source(image: Any) -> Any:
+    """The path or pixels inside ``image``, which may also be any result that carries an image."""
+    inner = getattr(image, "result", None)
+    if isinstance(inner, PipelineResult):
+        image = inner
+    if isinstance(image, PipelineResult):
+        if image.image_path is None:
+            raise LostConfigError("This result has no image (centroids-only generation).")
+        return image.image_path
+    return image
+
+
+def camera_of(image: Any, camera: Camera | None) -> Camera:
+    """``camera`` if given, else the camera recorded on a result passed as ``image``."""
+    if camera is not None:
+        return camera
+    inner = getattr(image, "result", image)
+    return getattr(inner, "camera", None) or Camera()
 
 
 def _clear_outputs(directory: Path, keep: Path | None = None) -> None:

@@ -1,25 +1,17 @@
 """Python API for the LOST star tracker: image generation and the star-tracking pipeline.
 
-Quick start::
+Three layers. The module you import is the layer you are on, and objects pass between them::
 
-    from lost_api import LostRunner, GenerationConfig, CentroidConfig, StarIdConfig, AttitudeConfig
+    from lost_api import tasks      # 3. answers: simulate, solve, evaluate; nothing to configure
+    from lost_api import pipeline   # 2. every LOST stage and option, typed (LostRunner, *Config)
+    from lost_api import raw        # 1. any lost command line, text in and text out
 
-    with LostRunner() as lost:
-        truth = lost.generate(GenerationConfig(false_stars=20, seed=7))
-        print(len(truth.input_centroids), truth.expected_attitude)
-
-        result = lost.run_generated(
-            GenerationConfig(seed=7),
-            centroid=CentroidConfig(),
-            star_id=StarIdConfig(),
-            attitude=AttitudeConfig(),
-        )
-        print(result.attitude, result.attitude_error_deg)
-
+``import lost_api`` also exposes the pipeline layer directly, as in earlier versions.
 See README.md for the full guide.
 """
 
 from .binary import LostBinary
+from .checks import AttitudeCheck, PredictedStar, check_attitude
 from .config import (
     ATTITUDE_ALGORITHMS,
     CENTROID_ALGORITHMS,
@@ -55,8 +47,9 @@ from .results import (
     TimingStats,
 )
 from .runner import LostRunner, LostWarning
+from . import pipeline, raw, tasks  # noqa: E402  (the three layers)
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "ATTITUDE_ALGORITHMS",
@@ -64,6 +57,7 @@ __all__ = [
     "STAR_ID_ALGORITHMS",
     "TETRA_PAIRINGS",
     "Attitude",
+    "AttitudeCheck",
     "AttitudeComparison",
     "AttitudeConfig",
     "BatchResult",
@@ -87,9 +81,14 @@ __all__ = [
     "LostUnsupportedOptionError",
     "LostWarning",
     "PipelineResult",
+    "PredictedStar",
     "StarIdComparison",
     "StarIdConfig",
     "TimingStats",
+    "check_attitude",
+    "pipeline",
+    "raw",
     "read_png",
+    "tasks",
     "write_png",
 ]
