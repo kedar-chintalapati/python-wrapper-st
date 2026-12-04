@@ -1,71 +1,92 @@
 # LOST Python API
 
 A Python interface to [LOST](https://github.com/UWCubeSat/lost), the Husky Satellite Lab's open-source
-star tracker. Use it to generate synthetic star images and to run the star tracker (centroiding, star
-identification, attitude estimation) on generated or real images.
+star tracker.
 
-## How it works
+## What this does
 
-- LOST is compiled into a single program, `lost`. The prebuilt wheel already contains it, along with
-  the star catalog and the libraries it needs.
-- Each Python call builds a `lost` command from your settings, runs it, and reads LOST's output files
-  back into Python objects. You never call C++ directly.
+A star tracker is a camera on a spacecraft that photographs the stars and works out which way the
+spacecraft is pointing. LOST does this in three steps:
 
-[COMMANDS.md](COMMANDS.md) lists the exact `lost` command behind each Python function.
+1. **Find the stars** in the photo (centroiding).
+2. **Recognize them**: match the pattern of dots to known stars in a catalog (star identification).
+3. **Compute the pointing direction** from where those known stars appear (attitude estimation).
 
-## Three layers
+LOST can also **make realistic fake star photos** for any pointing direction, with noise, blur and
+fake stars, so you can test the steps above against a known right answer.
 
-Each layer is a module. Call functions through the module name (`tasks.solve`, `pipeline.LostRunner`,
-`raw.run`) and the layer is visible in every line of your script. Each layer is built on the one
-below it.
+This package lets you do all of that from Python: make test images, solve real or test images, and
+measure how often the answer is right, without touching LOST's C++ code or its command line.
 
-| Layer | Import | You give | You get |
-|---|---|---|---|
-| 3. Tasks | `from lost_api import tasks` | A camera and an image | An attitude, whether it passed a check against the sky, and scores on simulated images. Databases and settings are chosen for you. |
-| 2. Pipeline | `from lost_api import pipeline` | Every LOST stage and option, as typed configs | Typed, parsed results. Scripts that use `from lost_api import LostRunner` keep working: the top level is this layer. |
-| 1. Raw | `from lost_api import raw` | Any `lost` command line | LOST's text output, unchecked and unparsed. |
+### Key terms
 
-Objects pass between layers:
+| Term | Meaning |
+|---|---|
+| Attitude | Which way the camera points. Given as right ascension (`ra`), declination (`de`) and `roll`, in degrees, or as a quaternion. |
+| Centroid | The center of one bright dot in the image, in pixels from the top left corner. |
+| Star identification (star ID) | Deciding which catalog star each centroid is. Methods: `pyramid` (LOST's default), `tetra`, `geometric-voting`. |
+| Database | A file of precomputed star patterns that star ID searches. Built automatically and cached. |
+| Field of view (FOV) | How wide the camera sees, in degrees. LOST's default camera has a 20 degree FOV. |
+| Read noise | Random brightness noise from the camera sensor. Higher values make images harder to solve. |
+| Seed | A number that fixes the random noise, so the same seed makes the same image. |
 
-- **Down.** `Shot` and `Solution` keep their pipeline result in `.result` (an `Evaluation` keeps
-  them in `.rows[i].solutions`). A pipeline result keeps its argument list in `.args`, for
-  `raw.run(result.args, cwd=result.output_dir, lost=runner.binary)`.
-- **Up.** Every function that takes an image accepts a `Shot`, `Solution` or `PipelineResult`, as
-  well as a PNG path or array. The image's pixels are used, along with its camera unless you pass one.
-- **Context travels.** A result remembers its `camera`, `generation` settings and `stages`, so the
-  next call does not need them again: `tasks.solve(result, **result.stages)` reuses its stage
-  configs (stages it did not run get their defaults). Passing a `Shot` to a pipeline method such as
-  `identify` uses its pixels and camera; only the tasks layer also scores against its truth.
-- **Partial control.** Task functions accept pipeline configs (`centroid=`, `star_id=`,
-  `attitude=`, `generation=`) and a `runner=`. You can control one step and leave the rest to the
-  defaults.
+### How it works
+
+LOST is a program called `lost`. Each Python call builds a `lost` command from your settings, runs
+it, and reads LOST's output files back into Python objects. [COMMANDS.md](COMMANDS.md) lists the
+exact `lost` command behind each Python function.
 
 ## Install
 
-Needs Python 3.10+ on Linux, macOS or Windows.
+You need Python 3.10 or newer. On Windows, use WSL (Linux on Windows) for the source install below.
 
-### Option 1: prebuilt wheel (no compiling)
+### Current version (0.5.0): install from source
 
-A wheel is a single `.whl` file containing the API, a compiled `lost` and everything it needs. Wheels
-are attached to each [release](https://github.com/kedar-chintalapati/python-wrapper-st/releases).
-The current one is [v0.4.0](https://github.com/kedar-chintalapati/python-wrapper-st/releases/tag/v0.4.0):
+Version 0.5.0 adds the `tasks` and `raw` layers described below. Its prebuilt wheels are not
+published yet, so build it from source. On Linux or WSL:
+
+```bash
+sudo apt install g++ make groff xxd libcairo2-dev libeigen3-dev python3-venv
+cd ~
+git clone https://github.com/kedar-chintalapati/python-wrapper-st.git
+cd python-wrapper-st
+make release                              # compiles LOST into ./lost (a few minutes)
+python3 -m venv .venv                     # a Python environment for this repo
+source .venv/bin/activate
+python -m pip install -e '.[images]'      # installs lost_api, plus numpy and Pillow
+python -m lost_api                        # checks the install: ends with "self-test passed"
+```
+
+On WSL, clone into your Linux home folder (`~`), not a Windows folder under `/mnt/c`. WSL is very
+slow on Windows folders: creating the environment there can take minutes and look stuck.
+
+`[images]` is optional. Without it, images come back as `GrayImage` objects instead of numpy arrays.
+
+If pip says `externally-managed-environment`, it ran outside the environment: run
+`source .venv/bin/activate` and try again. If the environment is broken, delete it with
+`rm -rf .venv` and repeat the last four commands.
+
+After changing LOST's C++ code in `src/`, run `make release` again. Python changes take effect
+immediately.
+
+### Older version (0.3.1): prebuilt wheel, no compiling
+
+A wheel is one `.whl` file containing the API and a compiled `lost`, so nothing needs building. The
+latest published one is [v0.3.1](https://github.com/kedar-chintalapati/python-wrapper-st/releases/tag/v0.3.1).
+It has only the pipeline layer: the `tasks` and `raw` examples in this README need 0.5.0.
 
 | Your machine | Wheel |
 |---|---|
-| Linux or WSL, Intel/AMD (Ubuntu 20.04+, Debian 11+, RHEL 8+) | [`lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl) |
-| Linux on ARM (64-bit) | [`lost_python_api-0.4.0-py3-none-manylinux_2_28_aarch64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-manylinux_2_28_aarch64.whl) |
-| Windows, Intel/AMD | [`lost_python_api-0.4.0-py3-none-win_amd64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-win_amd64.whl) |
-| Apple Silicon Mac, macOS 15+ | No 0.4.0 wheel yet. Use the older [v0.3.1 wheel](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl) (same commands as Linux) or Option 2. |
-| Intel Mac | No wheel yet. Use Option 2. |
+| Linux or WSL, Intel/AMD | [`lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl) |
+| Windows, Intel/AMD | [`lost_python_api-0.3.1-py3-none-win_amd64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-win_amd64.whl) |
+| Apple Silicon Mac, macOS 15+ | [`lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl`](https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-macosx_15_0_arm64.whl) |
 
-pip can download and install the wheel in one step. Run these in a terminal.
-
-Linux or WSL:
+pip downloads and installs it in one step. Linux, WSL or Mac (use the Mac wheel's link on a Mac):
 
 ```bash
 python3 -m venv ~/lost-env
 source ~/lost-env/bin/activate
-python -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl"
+python -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-manylinux_2_28_x86_64.whl"
 python -m lost_api
 ```
 
@@ -73,50 +94,79 @@ Windows (PowerShell):
 
 ```powershell
 py -m venv $HOME\lost-env
-& $HOME\lost-env\Scripts\python.exe -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.4.0/lost_python_api-0.4.0-py3-none-win_amd64.whl"
+& $HOME\lost-env\Scripts\python.exe -m pip install "lost-python-api[images] @ https://github.com/kedar-chintalapati/python-wrapper-st/releases/download/v0.3.1/lost_python_api-0.3.1-py3-none-win_amd64.whl"
 & $HOME\lost-env\Scripts\python.exe -m lost_api
 ```
 
-The first command creates a Python environment in `lost-env` in your home folder. The second
-installs the wheel into it. The last one checks the install and should end with `self-test passed`.
+## Your first script
 
-If you already downloaded the `.whl` file (from the table, or one someone sent you), install it from
-wherever you saved it instead. Keep its name unchanged:
+Save this as `first.py`, anywhere:
 
-```bash
-python -m pip install "$HOME/Downloads/lost_python_api-0.4.0-py3-none-manylinux_2_28_x86_64.whl[images]"
+```python
+from lost_api import tasks
+
+# Make a fake star photo of a known part of the sky (the default is Orion).
+shot = tasks.simulate(read_noise_stddev=0.05, seed=3)
+print(shot)
+
+# Ask the star tracker which way the camera was pointing.
+fix = shot.solve()
+print(fix.attitude)        # the answer: ra, de, roll in degrees
+print(fix.passed_check)    # True if the answer agrees with the sky (see below)
+print(fix.error_deg)       # how far off it is (known only for fake images)
 ```
 
-On Windows, run scripts with `& $HOME\lost-env\Scripts\python.exe run.py` (or activate the environment
-with `$HOME\lost-env\Scripts\Activate.ps1` if PowerShell allows scripts).
-
-### Option 2: from source (to change LOST or the API)
-
-On WSL, clone into your Linux home folder (`~`), not a Windows folder under `/mnt/c`. WSL reads and
-writes Windows folders very slowly: there, creating the venv alone can take several minutes and looks
-stuck, and interrupting it leaves a broken venv.
+Run it with the environment active (`source .venv/bin/activate`, or `source ~/lost-env/bin/activate`
+for a wheel):
 
 ```bash
-sudo apt install g++ make groff xxd libcairo2-dev libeigen3-dev python3-venv
-cd ~
-git clone https://github.com/kedar-chintalapati/python-wrapper-st.git
-cd python-wrapper-st
-make release                              # builds ./lost
-python3 -m venv .venv                     # a Python environment for this repo
-source .venv/bin/activate
-python -m pip install -e '.[images]'      # installs lost_api, plus numpy and Pillow
+python first.py
 ```
 
-`[images]` is optional. Without it the API still works and images come back as `GrayImage` objects
-instead of numpy arrays.
+Output:
 
-If the install fails with `externally-managed-environment`, pip ran outside the venv. Check that
-`which python` prints a path ending in `python-wrapper-st/.venv/bin/python`. If it doesn't, run
-`source .venv/bin/activate`. If the venv itself is broken, delete it with `rm -rf .venv` and repeat
-the last three commands.
+```
+Shot of 155 stars at RA 88.000, DE 7.000, roll 0.000 deg
+Attitude(ra_deg=87.99856..., de_deg=6.99936..., roll_deg=0.00707..., quaternion=(...))
+True
+0.0074...
+```
 
-With a source install, rerun `make release` after changing C++ code in `src/`. Python changes take
-effect immediately.
+The answer is 0.007 degrees from the truth. To solve a real photo instead, give its file and your
+camera's field of view: `tasks.solve("photo.png", Camera(fov_deg=20))`, with
+`from lost_api import Camera`.
+
+`passed_check` matters because LOST sometimes returns a confident but wrong answer on noisy images
+(see [Known issue](#known-issue-confident-wrong-answers)). The check compares the answer with where
+the brightest stars should appear. Treat an answer that fails it as no answer.
+
+## Three layers: which one to use
+
+The API comes in three layers. Pick by how much control you want:
+
+| If you want to... | Use | Example |
+|---|---|---|
+| Get answers with good defaults: make test images, solve images, compare methods | `tasks` | `tasks.solve(shot)` |
+| Choose every algorithm, setting and output file of each LOST step | `pipeline` | `LostRunner().run_image(path, camera, centroid=CentroidConfig(algorithm="iwcog"), ...)` |
+| Run a `lost` command line yourself | `raw` | `raw.run("pipeline --help")` |
+
+Start with `tasks`. Move down a layer only for the step you need to control. Each layer is a
+module, imported as `from lost_api import tasks, pipeline, raw`. Writing `tasks.solve(...)` or
+`pipeline.LostRunner(...)` keeps the layer visible in your code. Older scripts that use
+`from lost_api import LostRunner` still work: that is the pipeline layer.
+
+The layers work together:
+
+- **Results from any layer can go into any other.** Every function that takes an image also accepts
+  a `Shot`, `Solution` or `PipelineResult`. It uses that image's pixels and camera.
+- **Each result shows the layer below.** `shot.result` and `fix.result` are the pipeline results
+  underneath. A pipeline result's `.args` is the exact `lost` command, which `raw.run` can rerun.
+- **Results remember how they were made**: their `camera`, `generation` settings and `stages`.
+  `tasks.solve(result, **result.stages)` solves again with the same stage settings.
+- **Task functions take pipeline settings** (`centroid=`, `star_id=`, `attitude=`, `generation=`)
+  and a `runner=`, so you can set one step yourself and leave the rest to the defaults.
+
+The quick start below shows all of this in one script.
 
 ## Writing and running a script
 
@@ -132,7 +182,8 @@ effect immediately.
    ```
 
 Relative `output_dir` paths are relative to the folder you run the script from. Results without an
-`output_dir` go to a temporary folder that is deleted when the `with LostRunner()` block ends.
+`output_dir` go to a temporary folder: with `tasks`, it is deleted when the script ends (use
+`shot.save("my.png")` to keep an image); with `pipeline`, when the `with LostRunner()` block ends.
 
 If you skipped `pip install`, run scripts with `PYTHONPATH=~/python-wrapper-st/python python3 run.py`
 instead. If `./lost` lives somewhere else, set `LOST_BINARY=/path/to/lost` and
