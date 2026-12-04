@@ -8,7 +8,8 @@ reproduce a run exactly::
     out = raw.run(["pipeline", "--generate", "1", "--print-expected-attitude", "-"])
     print(out.stdout)
 
-    raw.run(result.args)  # re-run any pipeline-layer result's exact command
+    # replay a pipeline result exactly, while its folder exists
+    raw.run(result.args, cwd=result.output_dir, lost=runner.binary)
 """
 
 from __future__ import annotations

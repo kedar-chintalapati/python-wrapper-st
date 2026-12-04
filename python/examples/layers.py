@@ -8,19 +8,24 @@ print(shot)
 fix = shot.solve()
 print(fix)
 
-# The same image as a file, solved with another method.
-print(tasks.solve(shot.path, method="tetra"))
+# The same image as a plain file (which needs its camera), solved with another method.
+print(tasks.solve(shot.path, shot.camera, method="tetra"))
 
 # Compare methods and noise levels over 20 random attitudes each.
 print(tasks.evaluate(images=20, methods=["pyramid", "tetra"],
                      vary={"read_noise_stddev": [0.05, 0.15]}))
 
-# Layer 2, pipeline: take over one step (the centroid algorithm) on the same shot.
 with pipeline.LostRunner() as lost:
+    # Layer 2, pipeline: take over one step (the centroid algorithm) on the same shot.
     result = lost.identify(shot, centroid=pipeline.CentroidConfig(algorithm="iwcog"))
-    print("iwcog:", result.attitude, "|", lost.check_attitude(result))
-    print("back up to tasks:", tasks.solve(result))
+    print("iwcog:", tasks.Solution(result, lost.check_attitude(result)))
 
-# Layer 1, raw: the exact command behind any result, and any command of your own.
-print(" ".join(fix.result.args[:8]), "...")
+    # Back up to tasks, keeping those stages: results remember them.
+    print("tasks again:", tasks.solve(result, runner=lost, **result.stages))
+
+    # Layer 1, raw: rerun that exact command and read one of its output files.
+    raw.run(result.args, cwd=result.output_dir, lost=lost.binary)
+    print("raw rerun RA:", raw.read_output(result.output_dir / "attitude.txt")["attitude_ra"])
+
+# Or any command line of your own.
 print(raw.run("pipeline --generate 1 --print-expected-attitude -").stdout)

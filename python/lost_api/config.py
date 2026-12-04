@@ -202,6 +202,13 @@ class Camera:
     def fov_x_deg(self, x_resolution: int) -> float:
         return math.degrees(2 * math.atan(x_resolution / 2 / self.focal_length_px(x_resolution)))
 
+    def fov_y_deg(self, x_resolution: int, y_resolution: int) -> float:
+        return math.degrees(2 * math.atan(y_resolution / 2 / self.focal_length_px(x_resolution)))
+
+    def fov_widest_deg(self, x_resolution: int, y_resolution: int) -> float:
+        """The larger of the horizontal and vertical fields of view."""
+        return max(self.fov_x_deg(x_resolution), self.fov_y_deg(x_resolution, y_resolution))
+
     def fov_diagonal_deg(self, x_resolution: int, y_resolution: int) -> float:
         half_diagonal = math.hypot(x_resolution, y_resolution) / 2
         return math.degrees(2 * math.atan(half_diagonal / self.focal_length_px(x_resolution)))
@@ -492,16 +499,18 @@ class DatabaseConfig:
     @classmethod
     def for_camera(cls, camera: Camera, resolution: tuple[int, int],
                    algorithm: str = "py") -> "DatabaseConfig":
-        """A database suited to ``camera`` at ``resolution`` for star-ID ``algorithm``.
+        """A database suited to ``camera`` at ``resolution`` (``(width, height)`` in pixels).
 
-        Pyramid and geometric voting get the default kvector database, widened when the camera
-        sees more than it covers. Tetra gets a Tetra-only database over 10000 stars whose
-        ``tetra_max_fov_deg`` is 1.25 times the camera's horizontal field of view (at least 12).
+        ``"py"`` and ``"gv"`` get the default kvector database (LOST's README recipe), unless
+        :func:`database_problem` finds it too narrow for the camera; then
+        ``kvector_max_distance_deg`` becomes the diagonal field of view, rounded up. ``"tetra"``
+        gets a Tetra-only database over 10000 stars with ``tetra_max_fov_deg`` set to 1.25 times
+        the widest side's field of view, rounded up, from 12 to 180.
         """
         if DATABASE_SECTIONS.get(algorithm) == "tetra":
-            fov = camera.fov_x_deg(resolution[0])
+            fov = camera.fov_widest_deg(*resolution)
             return cls(max_stars=10000, kvector=False, tetra=True,
-                       tetra_max_fov_deg=float(max(12, math.ceil(fov * 1.25))))
+                       tetra_max_fov_deg=float(min(180, max(12, math.ceil(fov * 1.25)))))
         config = cls()
         if database_problem(config, algorithm, camera, resolution) is None:
             return config
@@ -516,17 +525,25 @@ DATABASE_SECTIONS = {"py": "kvector", "gv": "kvector", "tetra": "tetra"}
 
 def database_problem(config: DatabaseConfig, algorithm: str, camera: Camera,
                      resolution: tuple[int, int]) -> str | None:
-    """Why ``config`` cannot cover what ``camera`` sees for ``algorithm``, or ``None`` if it can."""
+    """Why ``config`` cannot cover what ``camera`` sees for ``algorithm``, or ``None`` if it can.
+
+    Checks that the section the algorithm reads exists; for Tetra, that ``tetra_max_fov_deg`` is
+    at least the widest side's field of view; for kvector, that ``kvector_min_distance_deg`` is
+    under the diagonal field of view and ``kvector_max_distance_deg`` at least half the widest
+    side's.
+    """
     diagonal = camera.fov_diagonal_deg(*resolution)
-    width = camera.fov_x_deg(resolution[0])
+    width = camera.fov_widest_deg(*resolution)
     section = DATABASE_SECTIONS.get(algorithm)
+    if section is None:
+        return None
+    if not getattr(config, section):
+        return f"star-ID algorithm {algorithm!r} needs the {section} section, which is turned off"
     if section == "tetra":
         if config.tetra_max_fov_deg >= width:
             return None
         return (f"tetra_max_fov_deg ({config.tetra_max_fov_deg}) is smaller than the camera's "
                 f"field of view ({width:.1f} deg), so Tetra may find no matching patterns")
-    if section != "kvector":
-        return None
     if config.kvector_min_distance_deg >= diagonal:
         return (f"kvector_min_distance_deg ({config.kvector_min_distance_deg}) is not smaller "
                 f"than the camera's diagonal field of view ({diagonal:.2f} deg), so no star pair "

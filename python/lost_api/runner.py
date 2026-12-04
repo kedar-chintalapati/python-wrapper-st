@@ -583,13 +583,11 @@ def _warn_on_database_mismatch(config: DatabaseConfig, algorithm: str, camera: C
 
 def image_source(image: Any) -> Any:
     """The path or pixels inside ``image``, which may also be any result that carries an image."""
-    inner = getattr(image, "result", None)
-    if isinstance(inner, PipelineResult):
-        image = inner
-    if isinstance(image, PipelineResult):
-        if image.image_path is None:
+    result = result_of(image)
+    if result is not None:
+        if result.image_path is None:
             raise LostConfigError("This result has no image (centroids-only generation).")
-        return image.image_path
+        return result.image_path
     return image
 
 
@@ -597,8 +595,16 @@ def camera_of(image: Any, camera: Camera | None) -> Camera:
     """``camera`` if given, else the camera recorded on a result passed as ``image``."""
     if camera is not None:
         return camera
-    inner = getattr(image, "result", image)
-    return getattr(inner, "camera", None) or Camera()
+    result = result_of(image)
+    return (result.camera if result is not None else None) or Camera()
+
+
+def result_of(image: Any) -> PipelineResult | None:
+    """The :class:`PipelineResult` an image argument is or wraps (``Shot``, ``Solution``), if any."""
+    if isinstance(image, PipelineResult):
+        return image
+    inner = getattr(image, "result", None)
+    return inner if isinstance(inner, PipelineResult) else None
 
 
 def _clear_outputs(directory: Path, keep: Path | None = None) -> None:

@@ -41,8 +41,8 @@ class Attitude:
 
 def _normalized(q: tuple[float, float, float, float]) -> tuple[float, ...]:
     norm = math.sqrt(sum(x * x for x in q))
-    if norm == 0:
-        raise ValueError("zero quaternion")
+    if norm == 0 or not math.isfinite(norm):
+        raise ValueError(f"not a valid rotation quaternion: {q}")
     return tuple(x / norm for x in q)
 
 
@@ -182,9 +182,10 @@ class PipelineResult(_RunResult):
     attitude: Attitude | None = None
     attitude_attempted: bool = False
     expected_attitude: Attitude | None = None
-    camera: Camera | None = None
-    generation: GenerationConfig | None = None
-    stages: Mapping[str, Any] = field(default_factory=dict)
+    # What produced the result. Excluded from == so results compare as they did before 0.5.0.
+    camera: Camera | None = field(default=None, compare=False)
+    generation: GenerationConfig | None = field(default=None, compare=False)
+    stages: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     @property
     def resolution(self) -> tuple[int, int] | None:
@@ -207,7 +208,10 @@ class PipelineResult(_RunResult):
         """Angle between the estimated and true attitude, for generated images."""
         if self.attitude is None or self.expected_attitude is None:
             return None
-        return self.attitude.angle_to(self.expected_attitude)
+        try:
+            return self.attitude.angle_to(self.expected_attitude)
+        except ValueError:  # a broken quaternion cannot be scored
+            return None
 
     def load_image(self) -> "Any":
         """The raw grayscale image: a ``numpy`` array if numpy is installed, else a GrayImage."""

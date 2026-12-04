@@ -1,12 +1,14 @@
 """Python API for the LOST star tracker: image generation and the star-tracking pipeline.
 
-Three layers. The module you import is the layer you are on, and objects pass between them::
+Three layers, each a module. Call functions through the module name (``tasks.solve``,
+``pipeline.LostRunner``, ``raw.run``) and the layer is visible in your code. Objects pass between
+them::
 
     from lost_api import tasks      # 3. answers: simulate, solve, evaluate; nothing to configure
     from lost_api import pipeline   # 2. every LOST stage and option, typed (LostRunner, *Config)
     from lost_api import raw        # 1. any lost command line, text in and text out
 
-``import lost_api`` also exposes the pipeline layer directly, as in earlier versions.
+The top level (``from lost_api import LostRunner``) is the pipeline layer, as in earlier versions.
 See README.md for the full guide.
 """
 

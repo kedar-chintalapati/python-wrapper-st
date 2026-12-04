@@ -15,24 +15,30 @@ identification, attitude estimation) on generated or real images.
 
 ## Three layers
 
-Pick a layer by what you import. Each one is built on the one below it.
+Each layer is a module. Call functions through the module name (`tasks.solve`, `pipeline.LostRunner`,
+`raw.run`) and the layer is visible in every line of your script. Each layer is built on the one
+below it.
 
 | Layer | Import | You give | You get |
 |---|---|---|---|
-| 3. Tasks | `from lost_api import tasks` | A camera and an image | An attitude, whether to trust it, and scores on simulated images. Databases and algorithm settings are chosen for you. |
-| 2. Pipeline | `from lost_api import pipeline` | Every LOST stage and option, as typed configs | Typed, parsed results. `import lost_api` gives this layer directly, as in earlier versions. |
+| 3. Tasks | `from lost_api import tasks` | A camera and an image | An attitude, whether it passed a check against the sky, and scores on simulated images. Databases and settings are chosen for you. |
+| 2. Pipeline | `from lost_api import pipeline` | Every LOST stage and option, as typed configs | Typed, parsed results. Scripts that use `from lost_api import LostRunner` keep working: the top level is this layer. |
 | 1. Raw | `from lost_api import raw` | Any `lost` command line | LOST's text output, unchecked and unparsed. |
 
-You can stay on one layer or mix them, because objects pass between layers:
+Objects pass between layers:
 
-- **Down.** Every tasks object keeps its pipeline result in `.result`. Every pipeline result keeps the
-  exact command it ran in `.args`, ready for `raw.run(...)`.
-- **Up.** Anything that takes an image accepts a PNG path, a numpy array, a `GrayImage`, or any result
-  that carries an image (`Shot`, `Solution`, `PipelineResult`).
-- **Context travels.** Results remember their camera, generation settings and stages, so the next call
-  does not need them again.
-- **Partial control.** Task functions accept pipeline configs (`centroid=`, `star_id=`, `attitude=`,
-  `generation=`) and a `runner=`. You can control one step and leave the rest to the defaults.
+- **Down.** `Shot` and `Solution` keep their pipeline result in `.result` (an `Evaluation` keeps
+  them in `.rows[i].solutions`). A pipeline result keeps its argument list in `.args`, for
+  `raw.run(result.args, cwd=result.output_dir, lost=runner.binary)`.
+- **Up.** Every function that takes an image accepts a `Shot`, `Solution` or `PipelineResult`, as
+  well as a PNG path or array. The image's pixels are used, along with its camera unless you pass one.
+- **Context travels.** A result remembers its `camera`, `generation` settings and `stages`, so the
+  next call does not need them again: `tasks.solve(result, **result.stages)` reuses its stage
+  configs (stages it did not run get their defaults). Passing a `Shot` to a pipeline method such as
+  `identify` uses its pixels and camera; only the tasks layer also scores against its truth.
+- **Partial control.** Task functions accept pipeline configs (`centroid=`, `star_id=`,
+  `attitude=`, `generation=`) and a `runner=`. You can control one step and leave the rest to the
+  defaults.
 
 ## Install
 
@@ -145,45 +151,61 @@ print(shot)
 fix = shot.solve()
 print(fix)
 
-# The same image as a file, solved with another method.
-print(tasks.solve(shot.path, method="tetra"))
+# The same image as a plain file (which needs its camera), solved with another method.
+print(tasks.solve(shot.path, shot.camera, method="tetra"))
 
 # Compare methods and noise levels over 20 random attitudes each.
 print(tasks.evaluate(images=20, methods=["pyramid", "tetra"],
                      vary={"read_noise_stddev": [0.05, 0.15]}))
 
-# Layer 2, pipeline: take over one step (the centroid algorithm) on the same shot.
 with pipeline.LostRunner() as lost:
+    # Layer 2, pipeline: take over one step (the centroid algorithm) on the same shot.
     result = lost.identify(shot, centroid=pipeline.CentroidConfig(algorithm="iwcog"))
-    print("iwcog:", result.attitude, "|", lost.check_attitude(result))
-    print("back up to tasks:", tasks.solve(result))
+    print("iwcog:", tasks.Solution(result, lost.check_attitude(result)))
 
-# Layer 1, raw: the exact command behind any result, and any command of your own.
-print(" ".join(fix.result.args[:8]), "...")
+    # Back up to tasks, keeping those stages: results remember them.
+    print("tasks again:", tasks.solve(result, runner=lost, **result.stages))
+
+    # Layer 1, raw: rerun that exact command and read one of its output files.
+    raw.run(result.args, cwd=result.output_dir, lost=lost.binary)
+    print("raw rerun RA:", raw.read_output(result.output_dir / "attitude.txt")["attitude_ra"])
+
+# Or any command line of your own.
 print(raw.run("pipeline --generate 1 --print-expected-attitude -").stdout)
 ```
 
-Output on Linux (shortened):
+Output on Linux (the last command's output shortened):
 
 ```
 Shot of 155 stars at RA 88.000, DE 7.000, roll 0.000 deg
-RA 87.999, DE 6.999, roll 0.007 deg, 5 stars identified, trusted: 5 of the 5 brightest expected stars seen, 0.0074 deg from the truth
-RA 87.999, DE 7.000, roll 359.992 deg, 4 stars identified, trusted: 5 of the 5 brightest expected stars seen
-method   read_noise_stddev  images  correct  wrong  no_answer  failed  wrong_but_trusted  correct_but_untrusted  mean_error_deg
-pyramid  0.05               20      20       0      0          0       0                  0                      0.007532
-pyramid  0.15               20      3        12     5          0       0                  0                      0.01624
-tetra    0.05               20      20       0      0          0       0                  0                      0.00924
-tetra    0.15               20      9        10     1          0       0                  0                      0.01422
-iwcog: Attitude(ra_deg=87.99870..., de_deg=6.99960..., ...) | trusted: 5 of the 5 brightest expected stars seen
-back up to tasks: RA 87.999, DE 6.999, roll 0.007 deg, 5 stars identified, trusted: 5 of the 5 brightest expected stars seen
-pipeline --generate 1 --generate-x-resolution 1024 --generate-y-resolution 1024 --generate-centroids-only=false ...
+RA 87.999, DE 6.999, roll 0.007 deg, 5 stars identified, passed check: 5 of the 5 brightest expected stars seen, 0.0074 deg from the truth
+RA 87.999, DE 7.000, roll 359.992 deg, 4 stars identified, passed check: 5 of the 5 brightest expected stars seen
+method   read_noise_stddev  images  correct  wrong  no_answer  unscored  failed  wrong_passed_check  correct_failed_check  mean_correct_error_deg
+pyramid  0.05               20      20       0      0          0         0       0                   0                     0.007532
+pyramid  0.15               20      3        12     5          0         0       0                   0                     0.01624
+tetra    0.05               20      20       0      0          0         0       0                   0                     0.00924
+tetra    0.15               20      9        10     1          0         0       0                   0                     0.01422
+iwcog: RA 87.999, DE 7.000, roll 0.007 deg, 5 stars identified, passed check: 5 of the 5 brightest expected stars seen
+tasks again: RA 87.999, DE 7.000, roll 0.007 deg, 5 stars identified, passed check: 5 of the 5 brightest expected stars seen
+raw rerun RA: 87.9987075969896
 expected_attitude_known 1
 expected_attitude_ra 88
 ...
 ```
 
-In the table, `wrong` counts answers more than 1 degree off. `wrong_but_trusted` is 0: the trust check
-flagged every one of them (see the [known issue](#known-issue-confident-wrong-answers)).
+What happens:
+
+1. `simulate` renders an image and records its truth. `shot.solve()` solves that PNG and scores the
+   answer against the truth.
+2. Solving the file by path works too, but a plain file carries no camera, so it is passed. With no
+   truth, there is no error to report.
+3. `evaluate` renders and solves 20 images per row. `wrong` counts answers more than 1 degree off.
+   At read noise 0.15 many answers are confidently wrong, and `wrong_passed_check` is 0: the check
+   flagged each one (see the [known issue](#known-issue-confident-wrong-answers)).
+4. The pipeline layer runs the same shot with a different centroid algorithm. Wrapping its result in
+   `tasks.Solution` adds the check, and `tasks.solve(result, **result.stages)` solves again with
+   the stages the result remembers.
+5. The raw layer reruns that exact command and reads LOST's output file directly.
 
 ## Pipeline example
 
@@ -234,14 +256,9 @@ with LostRunner() as lost:
 Output on Linux (shortened):
 
 ```
-image: /home/you/example-output/raw_input.png
-true attitude: Attitude(ra_deg=88.0, de_deg=7.0, roll_deg=0.0, quaternion=(...))
 stars in frame: 155
-centroids found: 5
 stars identified: 4 (0 of them wrong)
-estimated attitude: Attitude(ra_deg=88.00118, de_deg=7.00102, roll_deg=0.00110, quaternion=(...))
 attitude error (deg): 0.0018
-attitude from the PNG: Attitude(ra_deg=88.00120, de_deg=7.00100, roll_deg=0.00126, quaternion=(...))
 noise 0.0: 32 stars identified (0 wrong), attitude error 0.0396 deg
 noise 0.1: 4 stars identified (0 wrong), attitude error 0.0652 deg
 noise 0.2: 4 stars identified (4 wrong), attitude error 138.9 deg
@@ -265,16 +282,57 @@ What happens:
 
 ### Tasks layer (`lost_api.tasks`)
 
-| Function | What it does | Returns |
-|---|---|---|
-| `simulate(camera=None, attitude=None, *, generation=None, runner=None, **options)` | Renders a synthetic image and records its truth. `attitude` is `(ra, de)`, `(ra, de, roll)` in degrees, an `Attitude`, `"random"`, or `None` for LOST's default (Orion). `options` are any `GenerationConfig` fields, such as `read_noise_stddev`, `seed` or `x_resolution`. | `Shot` |
-| `solve(image, camera=None, *, method="pyramid", centroid=None, star_id=None, attitude=None, check=True, runner=None)` | Finds the attitude and checks it. `method` is `"pyramid"`, `"tetra"` or `"geometric-voting"`. A database suited to the camera is built and cached. Without `camera`, an image result's own camera is used, else a 20 degree field of view. Pass stage configs to override any stage. | `Solution` |
-| `evaluate(camera=None, *, methods="pyramid", images=20, vary=None, generation=None, first_seed=1, workers=None, runner=None, **options)` | Simulates and solves `images` images for each method and each combination of `vary` values, for example `vary={"read_noise_stddev": [0, 0.1]}`. Images use random attitudes and `exposure=1.0` unless you set otherwise; at LOST's default exposure most random fields are too dim to solve. `workers` runs that many at once (default: one per CPU). | `Evaluation` |
-| `default_runner()` | The `LostRunner` task functions use when not given `runner=`. Its files are deleted when Python exits. | `LostRunner` |
+Every function takes `runner=None`, meaning `default_runner()`: one shared `LostRunner` whose files
+are deleted when Python exits. Pass your own `LostRunner` to choose folders, caching or the `lost`
+program.
 
-`Shot`: `path` (the PNG), `truth` (true `Attitude`), `stars` (true star positions with catalog IDs),
-`camera`, `load_image()`, `save(path)` (copy the PNG somewhere permanent), `solve(method, ...)`, and
-`result` (the pipeline `PipelineResult`).
+```python
+simulate(camera=None, attitude=None, *, generation=None, runner=None, **options) -> Shot
+```
+
+Renders a synthetic image and records its truth. Settings apply in order: `generation` (default
+`GenerationConfig()`, LOST's defaults), then `options` (any `GenerationConfig` field, such as
+`read_noise_stddev`, `seed` or `x_resolution`), then `attitude`. `attitude` is `(ra, de)` (roll 0),
+`(ra, de, roll)` in degrees, an `Attitude`, `"random"`, or `None` to keep the configured attitude
+(by default RA 88, DE 7: Orion). `camera=None` means a 20 degree field of view. `centroids_only`
+generation is refused here; use the pipeline layer for it.
+
+```python
+solve(image, camera=None, *, method=None, centroid=None, star_id=None, attitude=None,
+      check=True, runner=None) -> Solution
+```
+
+Finds the attitude of `image` and checks it against the sky.
+
+| Parameter | Meaning |
+|---|---|
+| `image` | A `Shot`, `Solution` or `PipelineResult` (its PNG is solved, and its truth, if any, scores the answer), or a PNG path, numpy array or `GrayImage`. |
+| `camera` | Required for a path or array. For a result, defaults to the result's camera. |
+| `method` | `"pyramid"` (default), `"tetra"` or `"geometric-voting"` (`"py"`, `"gv"` also work). A database suited to the camera is built on first use and cached. |
+| `star_id` | A `StarIdConfig`, instead of `method` (passing both is an error). Its `database`, if set, is used as is. |
+| `centroid`, `attitude` | `CentroidConfig`, `AttitudeConfig` overrides. Default: each stage's defaults. |
+| `check` | Run the check against the sky. `False` leaves `passed_check` as `None`. |
+
+```python
+evaluate(camera=None, *, methods="pyramid", images=20, vary=None, generation=None,
+         first_seed=1, workers=None, runner=None, **options) -> Evaluation
+```
+
+Renders and solves `images` images for each method and each combination of `vary` values, one row
+each. LOST renders and scores each image in one run.
+
+| Parameter | Meaning |
+|---|---|
+| `methods` | One method name or a list of them. |
+| `vary` | `GenerationConfig` field to the values to try, for example `{"read_noise_stddev": [0, 0.1]}`. |
+| `generation`, `options` | The base settings: `generation` (default: random attitudes and `exposure=1.0`), then `options` on top. At LOST's default exposure of 0.2, most random fields are too dim to solve. |
+| `first_seed` | Image `i` of every row uses seed `first_seed + i`, replacing any `generation.seed`, so all rows see the same skies. `seed`, `time_based_seed` and `centroids_only` cannot be set, here or through `extra_options`. |
+| `workers` | LOST processes at once. Default: one per CPU. |
+
+`Shot`: `path` (the PNG, in the runner's temporary folder), `save(path)` (copy it somewhere
+permanent), `truth` (true `Attitude`), `stars` (each catalog star's position and ID), `camera`,
+`load_image()`, `solve(method=None, **options)` (forwards to `solve`, with the runner that made the
+shot), `runner`, and `result`.
 
 `Solution`:
 
@@ -282,15 +340,19 @@ What happens:
 |---|---|
 | `attitude` | The `Attitude` found, or `None`. |
 | `found` | Whether an attitude was found. |
-| `trusted` | Whether the attitude passed the check: at least 3 of the 5 brightest catalog stars it puts in view were detected. `False` when nothing was found, `None` with `check=False`. |
-| `check` | The `AttitudeCheck` details: `predicted` stars with `x`, `y`, `magnitude` and `seen`. |
+| `passed_check` | Whether the attitude passed the check: at least 3 of the 5 brightest catalog stars it puts in view were detected, each by a different centroid within 4 px. `False` when nothing was found; `None` when something was found but `check=False`. See the [known issue](#known-issue-confident-wrong-answers) for how well it works. |
+| `check` | The `AttitudeCheck` (below). |
 | `stars` | The identified stars, with catalog IDs. |
-| `error_deg`, `correct`, `wrong_ids` | Simulated images only: error from the truth, whether it is within 1 degree, and how many stars got the wrong ID. |
+| `error_deg`, `correct`, `wrong_ids` | With a truth only: degrees from the truth, whether that is within 1 degree, and how many identified stars got the wrong catalog ID (scored as LOST's `--compare-star-ids` does). Otherwise `None`. |
 | `result` | The pipeline `PipelineResult`. |
 
-`Evaluation`: `print()` it for a table. `records()` gives a list of dicts (`pd.DataFrame(ev.records())`),
-and `rows` gives each `EvaluationRow` with the counts as properties and every `Solution` in
-`solutions`.
+`Evaluation`: `print()` it for a table, `records()` for a list of dicts (`pd.DataFrame(ev.records())`),
+or `rows` for the `EvaluationRow`s. A row has `method`, `settings`, the counts `images`, `correct`,
+`wrong`, `no_answer`, `failed` (LOST itself failed), `wrong_passed_check`, `correct_failed_check`,
+`unscored` (found, but no truth or a broken attitude to score), `mean_correct_error_deg` (mean
+over correct answers only, `None` if there are none), `record()`, and
+`solutions`: one `Solution` per image in seed order, or the `LostError` for an image where LOST
+failed.
 
 ### Pipeline layer (`lost_api.pipeline`, or `lost_api`)
 
@@ -306,19 +368,19 @@ LostRunner(binary=None, *, repo_root=None, catalog_path=None, auto_build=True, w
 
 | Parameter | Meaning |
 |---|---|
-| `binary` | Path to `lost`. Default: `$LOST_BINARY`, else `./lost` in this repo, else `lost` on `PATH`. |
+| `binary` | Path to `lost`. Default: `$LOST_BINARY`, else the copy bundled in the wheel, else `./lost` in this repo, else `lost` on `PATH`. |
 | `repo_root` | LOST checkout to build in. Default: `$LOST_REPO_ROOT`, else this repo. |
-| `catalog_path` | Star catalog. Default: `$LOST_BSC_PATH`, else `bright-star-catalog.tsv` in the repo. |
+| `catalog_path` | Star catalog. Default: `$LOST_BSC_PATH`, else the one next to the `lost` in use (bundled or in the repo). |
 | `auto_build` | Run `make release` if `./lost` is missing. |
 | `work_dir` | Where results without an `output_dir` go. Default: a temporary folder. |
-| `cache_dir` | Where built databases are cached. Default: `~/.cache/lost_api`. |
+| `cache_dir` | Where built databases are cached. Default: `%LOCALAPPDATA%\lost_api\cache` on Windows, else `$XDG_CACHE_HOME/lost_api` or `~/.cache/lost_api`. |
 | `timeout` | Seconds before a LOST run is stopped. Default: no limit. |
 | `default_database` | `DatabaseConfig` used when `StarIdConfig(database=None)`. |
 
 Use it as `with LostRunner() as lost:`. Leaving the block calls `lost.close()`, which deletes the
 temporary `work_dir`. Folders you passed as `output_dir` are kept.
 
-Every method below except the two database methods also takes:
+Every method below except `database`, `build_database` and `check_attitude` also takes:
 
 | Parameter | Meaning |
 |---|---|
@@ -338,11 +400,19 @@ Every method below except the two database methods also takes:
 | `run_generated_batch(num_images, generation=None, camera=None, *, centroid=None, star_id=None, attitude=None, comparison=None)` | Renders `num_images` images in one LOST run. Faster, but only summary scores come back. Set `random_attitudes=True` to vary the attitude. | `BatchResult` |
 | `database(config=None)` | Builds a star-ID database, or reuses the cached one. | `DatabaseResult` |
 | `build_database(config=None, output_path=None)` | Builds a database at `output_path` (or cached, if no path). | `DatabaseResult` |
-| `check_attitude(result, *, brightest=5, radius_px=4.0, min_seen=3)` | Checks `result.attitude` against the sky: of the `brightest` catalog stars it puts in view, were at least `min_seen` detected within `radius_px`? `None` if there is no attitude. | `AttitudeCheck` |
+| `check_attitude(result, *, brightest=5, radius_px=4.0, min_seen=3)` | Checks `result.attitude` against the sky, using this runner's catalog. Runs no LOST command. `None` if there is no attitude. | `AttitudeCheck` or `None` |
 
 `image` can be a PNG path, a `GrayImage`, a 2-D `uint8` numpy array, or a result that carries an
 image (`PipelineResult`, `Shot`, `Solution`). With a result and no `camera`, the result's camera is
 used.
+
+`check_attitude(result, catalog_path, *, brightest=5, radius_px=4.0, min_seen=3)` is the same check
+as a function, for a catalog of your choice. It takes the `brightest` catalog stars the attitude
+puts inside the image (at least 3 px from the edge), brightest first, and matches each to the
+nearest unused detected centroid within `radius_px`. Detected centroids are `actual_centroids`, or
+the generated `input_centroids` when the run had no centroid stage. It returns an `AttitudeCheck`:
+`passed` (at least `min_seen` matched), `seen`, `min_seen`, `radius_px`, and `predicted`, the stars
+it looked for, each with `catalog_id`, `magnitude`, `x`, `y` and `seen`.
 
 Stages left as `None` are skipped. On generated images you can start partway through:
 
@@ -437,10 +507,19 @@ section (used by `"tetra"`), or both. Defaults follow LOST's README: kvector onl
 | `tetra_pattern_stars_per_fov` | 10 | Stars per field of view used to build patterns. |
 | `swap_integer_endianness`, `swap_decimal_endianness` | False | Write the database for a machine with the other byte order. |
 
-`DatabaseConfig.for_camera(camera, (width, height), algorithm="py")` returns a database suited to a
-camera. For `"py"` and `"gv"` it is the default, with `kvector_max_distance_deg` widened to the
-diagonal field of view when the default is too small. For `"tetra"` it is a Tetra-only database
-over 10000 stars with `tetra_max_fov_deg` at 1.25 times the horizontal field of view.
+`database_problem(config, algorithm, camera, resolution)` (in `lost_api.pipeline`) returns why a
+database cannot cover what a camera sees with that star-ID algorithm, or `None`. It checks that the
+algorithm's section exists. For kvector, it checks that `kvector_min_distance_deg` is under the
+diagonal field of view and `kvector_max_distance_deg` is at least half the widest side's. For Tetra,
+it checks that `tetra_max_fov_deg` is at least the widest side's field of view. The runner warns
+(`LostWarning`) when this finds a problem.
+
+`DatabaseConfig.for_camera(camera, resolution, algorithm="py")`, with `resolution` as
+`(width, height)` in pixels, returns a database suited to the camera. For `"py"` and `"gv"` it is
+the default, unless `database_problem` finds a problem; then `kvector_max_distance_deg` becomes the
+diagonal field of view, rounded up. For `"tetra"` it is `DatabaseConfig(max_stars=10000,
+kvector=False, tetra=True)` with `tetra_max_fov_deg` at 1.25 times the widest side's field of view,
+rounded up and kept between 12 and 180. The tasks layer uses it for every solve.
 
 Tetra works best with the full catalog and bright images. LOST's own test uses
 `DatabaseConfig(max_stars=10000, kvector=False, tetra=True, tetra_max_fov_deg=25)`,
@@ -453,10 +532,11 @@ wrong, giving an attitude tens of degrees off. Upstream LOST behaves the same wa
 LOST, not this package. On generated images, `star_id_comparison.num_incorrect` and
 `Centroid.correctly_identified` show when it happens.
 
-For any image, `Solution.trusted` (or `LostRunner.check_attitude`) catches it. A correct attitude
-predicts where the brightest stars should be, and they are there. A wrong one predicts stars that are
-not. `tasks.evaluate(images=100, methods=["pyramid", "tetra"], vary={"read_noise_stddev": [0.05,
-0.1, 0.15]})`, 600 images in all, gave:
+`check_attitude` (and so `Solution.passed_check`) is a way to catch it on any image, real or
+generated. A correct attitude predicts where the brightest stars should be, and they are there. A
+wrong one predicts stars that are not. It is a heuristic, measured only on generated images:
+`tasks.evaluate(images=100, methods=["pyramid", "tetra"], vary={"read_noise_stddev": [0.05, 0.1,
+0.15]})`, 600 images of 1024x1024 pixels with a 20 degree field of view, gave:
 
 | Read noise | Pyramid wrong | Tetra wrong |
 |---|---|---|
@@ -464,8 +544,11 @@ not. `tasks.evaluate(images=100, methods=["pyramid", "tetra"], vary={"read_noise
 | 0.10 | 24 of 100 | 1 of 100 |
 | 0.15 | 75 of 100 | 55 of 100 |
 
-The check flagged all 155 wrong answers (each saw at most 2 of the 5 brightest predicted stars). It
-also rejected 2 of the 374 correct ones. Treat untrusted answers as no answer.
+Over these 600 simulated solve attempts, using the solver's own detections, the check failed all
+155 answers more than 1 degree off (each matched at most 2 of the 5 brightest
+predicted stars). It also failed 2 of the 374 answers within 1 degree. Treat answers that fail the
+check as no answer. Real cameras with other optics, noise or star brightness may behave differently,
+so check a sample of your own images where you can.
 
 ### Results
 
@@ -488,12 +571,16 @@ also rejected 2 of the 374 correct ones. Treat untrusted answers as no answer.
 | `plots` | Annotated PNGs by name, when `plots=True`. |
 | `output_dir` | Folder with LOST's raw output files. |
 | `metrics` | Every raw value LOST printed. |
-| `command_line` | The `lost` command that ran. Paste it in a terminal to rerun. |
-| `args` | The same command as a tuple without the program, for `raw.run(result.args)`. |
-| `camera`, `generation`, `stages` | What produced the result: its `Camera`, its `GenerationConfig` (generated images), and the stage configs by name. |
-| `resolution` | Image size `(width, height)`, when known. |
+| `command_line` | The `lost` command that ran, quoted for a Linux or macOS shell. Paste it in a terminal to rerun. |
+| `args` | The command's arguments as a tuple, without the program. See the [raw layer](#raw-layer-lost_apiraw) to replay them. |
+| `camera` | The `Camera` used. `None` only for results built by hand. |
+| `generation` | The `GenerationConfig` used, for generated images; `None` otherwise. |
+| `stages` | The stage configs that ran, by name (`"centroid"`, `"star_id"`, `"attitude"`). Pass them on with `**result.stages`. |
+| `resolution` | Image size `(width, height)`: from `generation`, else read from the PNG, else `None`. |
 | `load_image()` | The image as a numpy array (or a `GrayImage` without numpy). |
 | `load_gray_image()` | The image as a `GrayImage`. |
+
+`camera`, `generation` and `stages` are not part of `==`, so results compare as they did before.
 
 `BatchResult` (from `run_generated_batch`) has `num_images`, `centroid_comparison`,
 `star_id_comparison`, `attitude_comparison`, `timing`, `metrics`, and the average centroid counts
@@ -534,12 +621,17 @@ All errors are subclasses of `LostError`.
 
 | Function | What it does | Returns |
 |---|---|---|
-| `run(args, *, cwd=None, timeout=None, lost=None)` | Runs `lost <args>`. `args` is a list (`["pipeline", "--fov", 20]`) or one string split like a shell command. Relative output paths land in `cwd` (default: the current folder). A failure raises `LostExecutionError`, the same as the other layers. | `RawRun` |
+| `run(args, *, cwd=None, timeout=None, lost=None)` | Runs `lost <args>`. `args` is a list (`["pipeline", "--fov", 20]`) or one string, split like a shell command. Relative output paths land in `cwd` (default: the current folder). `timeout` is in seconds (default: none). `lost` is a `LostBinary` (default: `binary()`). A failure raises `LostExecutionError`, as in the other layers. | `RawRun` |
 | `help(command="pipeline")` | LOST's own manual for `pipeline` or `database`. | `str` |
-| `read_output(path)` | Parses a `key value` file LOST wrote (`--print-*`, `--compare-*`). | `dict` |
-| `binary()` | The `LostBinary` this layer runs. | `LostBinary` |
+| `read_output(path)` | Parses a `key value` file LOST wrote (`--print-*`, `--compare-*`). `{}` if the file does not exist. | `dict` |
+| `binary()` | The `LostBinary` this layer runs, found the same way `LostRunner` finds it. | `LostBinary` |
 
-`RawRun`: `stdout`, `stderr`, `command`, `args`, `cwd`, `command_line`.
+`RawRun`: `stdout`, `stderr`, `command` (program and arguments), `args` (arguments only), `cwd`, and
+`command_line` (the command quoted for a Linux or macOS shell).
+
+To replay a pipeline result exactly, pass its folder and program too:
+`raw.run(result.args, cwd=result.output_dir, lost=runner.binary)`. Its output paths point into
+`result.output_dir`, so the replay overwrites those files, and the folder must still exist.
 
 ## Changes to LOST
 

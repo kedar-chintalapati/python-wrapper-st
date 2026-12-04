@@ -1,7 +1,8 @@
 # Python functions and the LOST commands they run
 
-Each call runs one `lost` command (except `run_generated_many`, which runs one per image). Any
-result's `command_line` shows the exact command. `DIR` below is the run's output folder.
+Each pipeline call runs one `lost` command, plus a `lost database` command first when the
+database it needs is not cached yet. `run_generated_many` runs one command per image. A pipeline,
+batch or raw result's `command_line` shows the exact command. `DIR` below is the run's output folder.
 
 ## Tasks layer (`lost_api.tasks`)
 
@@ -9,29 +10,29 @@ Task functions call pipeline-layer methods, so their commands are the ones liste
 
 | Function | Pipeline calls |
 |---|---|
-| `simulate(camera, attitude, **options)` | `generate(GenerationConfig(**options), camera)` |
-| `solve(shot_or_generated_result)` | `run_generated(result.generation, camera, ...)` with all three stages. This renders the same image again (same seed) so LOST can score it. If the pixels differ, it uses `run_image` instead. |
-| `solve(png_or_array_or_other_result)` | `run_image(image, camera, ...)` with all three stages |
-| `evaluate(...)` | `run_generated_many(...)` once per method and setting |
+| `simulate(camera, attitude, generation, **options)` | `generate(config, camera)`, where `config` is `generation` with `options` and `attitude` applied |
+| `solve(image, camera, ...)` | `run_image(image, camera, centroid=..., star_id=..., attitude=...)`, on the PNG of a `Shot` or result, or on your path or array. A result's truth is then used to score the answer in Python. |
+| `evaluate(...)` | `run_generated_many(...)` once per method and setting, so one `lost pipeline` per image |
 
-Both `solve` and `evaluate` use `DatabaseConfig.for_camera(...)` as the star-ID database, so
-`database(...)` runs on first use. The trust check (`check_attitude`) runs no LOST command: it reads
-`bright-star-catalog.tsv` and the result's centroids in Python.
+`solve` and `evaluate` use `DatabaseConfig.for_camera(...)` as the star-ID database, so
+`database(...)` runs on first use. The check against the sky (`check_attitude`) runs no LOST
+command: it reads `bright-star-catalog.tsv` and the result's centroids in Python.
 
 ## Raw layer (`lost_api.raw`)
 
 `raw.run(args)` runs `lost ARGS` exactly as given, with `LOST_BSC_PATH` set to the catalog.
-`raw.help(command)` runs `lost COMMAND --help`.
+`raw.help(command)` runs `lost COMMAND --help`. `raw.binary()` and `raw.read_output()` run nothing.
 
 ## Pipeline layer (`lost_api.pipeline`, or `lost_api`)
 
 ### `database(config)` / `build_database(config, path)`
 
 ```
-lost database [DatabaseConfig flags] --output PATH
+lost database [DatabaseConfig flags] --output TEMP
 ```
 
-`database()` writes to `~/.cache/lost_api/databases/` and reuses the file next time.
+`TEMP` is a hidden file next to the final path, renamed to it once complete. `database()` writes
+into the runner's `cache_dir` (`databases/`) and reuses the file next time.
 
 ### `generate(generation, camera)`
 
@@ -43,7 +44,8 @@ lost pipeline [Camera flags] --generate 1 [GenerationConfig flags] [ComparisonCo
   --print-expected-attitude DIR/expected_attitude.txt
 ```
 
-`plots=True` adds `--plot-input DIR/input.png --plot-expected DIR/expected.png`.
+`plots=True` adds `--plot-input DIR/input.png --plot-expected DIR/expected.png`, unless
+`centroids_only=True` (no pixels to plot).
 With `centroids_only=True`, `--plot-raw-input` is left out.
 
 ### `run_generated(generation, camera, centroid, star_id, attitude, comparison)`
@@ -75,8 +77,8 @@ and `GrayImage`s are first saved as `DIR/input_image.png`. `plots=True` adds `--
 
 ### `run_generated_many(generations, ...)`
 
-Runs the `run_generated` command once per config, each in `DIR/image_0000`, `DIR/image_0001`, and
-so on.
+Runs the `run_generated` command once per config. With `output_dir`, each image gets its own
+`DIR/image_0000`, `DIR/image_0001`, and so on; without it, each gets a temporary folder.
 
 ### `run_generated_batch(num_images, generation, ...)`
 
@@ -87,7 +89,7 @@ lost pipeline [Camera flags] --generate NUM_IMAGES [GenerationConfig flags] [sta
   --print-expected-centroids DIR/expected_centroids.txt
   --print-actual-centroids DIR/actual_centroids.txt     (with centroid or star_id)
   --compare-centroids / --compare-star-ids / --compare-attitudes   (per stage)
-  --print-speed DIR/speed.txt
+  --print-speed DIR/speed.txt                           (with any stage)
 ```
 
 With more than one image, LOST prints only averages and totals, so no per-image data comes back.
@@ -139,7 +141,7 @@ only passed when that section is on.
 | `seed` | `--generate-seed` |
 | `time_based_seed` | `--generate-time-based-seed` |
 | `interesting_threshold` | `--generate-interesting-threshold` |
-| `extra_options` | each key becomes `--key value` (`--key=value` for true/false) |
+| `extra_options` | each key becomes `--key value` (`--key=value` for true/false, bare `--key` for `None`) |
 
 ### Stages and comparison
 
